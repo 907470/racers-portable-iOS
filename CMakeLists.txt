@@ -75,7 +75,8 @@ option(ENABLE_CLANG_TIDY "Enable clang-tidy")
 option(DOWNLOAD_DEPENDENCIES "Download dependencies" ON)
 set(RACERS_EMSCRIPTEN_HOST "" CACHE STRING "Host URL for Emscripten data streaming (e.g., https://example.com)")
 # Vita homebrew links statically (no shared-library loader for app code), like isle-portable.
-cmake_dependent_option(BUILD_SHARED_LIBS "Build goldp as a shared library" ON "NOT EMSCRIPTEN;NOT VITA" OFF)
+# iOS apps cannot load unsigned/embedded dylibs reliably either, so it links statically too.
+cmake_dependent_option(BUILD_SHARED_LIBS "Build goldp as a shared library" ON "NOT EMSCRIPTEN;NOT VITA;NOT IOS" OFF)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}" CACHE PATH "Directory where to put executables and dll")
 
 if (NOT DEFINED CMAKE_POSITION_INDEPENDENT_CODE AND NOT VITA)
@@ -235,6 +236,22 @@ if (RACERS_BUILD_APP)
     set_property(TARGET legoracers PROPERTY SUFFIX ".html")
     target_link_options(legoracers PRIVATE "SHELL:--shell-file ${CMAKE_SOURCE_DIR}/LEGORacers/emscripten/shell.html")
     set_property(TARGET legoracers APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/LEGORacers/emscripten/shell.html")
+  endif()
+
+  if (IOS)
+    # iOS: a .app bundle (zipped into an unsigned .ipa by CI; sideloaders such as SideStore
+    # or LiveContainer sign it). The game data (LEGO.JAM, *.TUN, *.AVI) is copied into the
+    # app's Documents folder, which Info.plist exposes in the Files app.
+    set(RACERS_IOS_BUNDLE_ID "com.racersportable.legoracers" CACHE STRING "iOS bundle identifier")
+    set_target_properties(legoracers PROPERTIES
+      MACOSX_BUNDLE TRUE
+      MACOSX_BUNDLE_INFO_PLIST "${PROJECT_SOURCE_DIR}/packaging/ios/Info.plist.in"
+      MACOSX_BUNDLE_GUI_IDENTIFIER "${RACERS_IOS_BUNDLE_ID}"
+      MACOSX_BUNDLE_BUNDLE_NAME "LEGO Racers"
+      MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+      MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+      XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
+    )
   endif()
 
   if (VITA)

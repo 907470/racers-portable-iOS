@@ -638,6 +638,12 @@ void MiniwinBackend_Relaunch(MiniwinBackendId p_backend)
 		(void) argv;
 #elif defined(_WIN32)
 		_execv(exe, argv);
+#elif defined(SDL_PLATFORM_IOS)
+		// iOS forbids exec()ing the app; the renderer preference is already saved and
+		// takes effect the next time the app is launched.
+		(void) exe;
+		(void) argv;
+		SDL_LogWarn(LOG_CATEGORY_MINIWIN, "renderer change will apply the next time the app is launched");
 #elif defined(__vita__)
 		// No process re-exec on the Vita: the app manager reloads this app's eboot with the
 		// rebuilt argument list (argv[0] is implicit; module_start receives the rest).

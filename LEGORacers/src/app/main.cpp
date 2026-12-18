@@ -143,8 +143,54 @@ static void VitaLogToFile(void* p_userdata, int p_category, SDL_LogPriority p_pr
 }
 #endif
 
+#ifdef SDL_PLATFORM_IOS
+#include <stdio.h>
+
+static FILE* g_iosLog;
+
+// [library:config] No console on a sideloaded iOS app: mirror SDL's log into
+// Documents/racers.log (visible in the Files app) so a failed launch can be diagnosed.
+static void IosLogToFile(void* p_userdata, int p_category, SDL_LogPriority p_priority, const char* p_message)
+{
+	FILE* log = (FILE*) p_userdata;
+	if (log) {
+		fprintf(log, "[%d] %s\n", (int) p_priority, p_message);
+		fflush(log);
+	}
+}
+#endif
+
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
 {
+#ifdef SDL_PLATFORM_IOS
+	// Game data, saves and the log live in the app's Documents folder (shared through the
+	// Files app via Info.plist). The bundle itself is read-only.
+	if (const char* documents = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS)) {
+		if (chdir(documents) != 0) {
+			SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "cannot enter Documents folder '%s'", documents);
+		}
+	}
+	g_iosLog = fopen("racers.log", "w");
+	SDL_SetLogOutputFunction(IosLogToFile, g_iosLog);
+	// KEY=VALUE lines in Documents/env.txt seed the RACERS_* testing aids (see CLAUDE.md).
+	if (FILE* env = fopen("env.txt", "r")) {
+		char line[512];
+		while (fgets(line, sizeof(line), env)) {
+			char* eq = strchr(line, '=');
+			if (!eq || line[0] == '#') {
+				continue;
+			}
+			*eq = '\0';
+			char* value = eq + 1;
+			value[strcspn(value, "\r\n")] = '\0';
+			SDL_setenv_unsafe(line, value, 1);
+			SDL_Log("env: %s=%s", line, value);
+		}
+		fclose(env);
+	}
+	// Landscape only; the game is a fixed 4:3 landscape layout.
+	SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+#endif
 #ifdef __vita__
 	// Game data and the log live at ux0:data/racers/ (created here so the location
 	// exists on the card after a first launch, even without the data files).
@@ -338,6 +384,9 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
 #ifdef __vita__
 		// app0: holds only the eboot; the user copies the game files to the data folder.
 		const char* basePath = "ux0:data/racers/";
+#elif defined(SDL_PLATFORM_IOS)
+		// The .app bundle holds only the executable; the data is in Documents.
+		const char* basePath = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS);
 #else
 		const char* basePath = SDL_GetBasePath();
 #endif

@@ -1,0 +1,52 @@
+name: iOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios-port]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    name: iOS (arm64, unsigned IPA)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install tools
+        run: brew install ninja || true
+
+      - name: Configure (CMake)
+        run: |
+          cmake -S . -B build-ios -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+            -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DDOWNLOAD_DEPENDENCIES=ON
+
+      - name: Build (CMake)
+        run: cmake --build build-ios
+
+      - name: Package unsigned IPA
+        run: |
+          APP=$(find build-ios -maxdepth 2 -name 'LEGORacers.app' -type d | head -n1)
+          echo "app: $APP"
+          ls -la "$APP"
+          rm -rf ipa && mkdir -p ipa/Payload
+          cp -R "$APP" ipa/Payload/
+          (cd ipa && zip -qry ../LEGORacers-unsigned.ipa Payload)
+          ls -la LEGORacers-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: LEGORacers-ios-unsigned-ipa
+          path: LEGORacers-unsigned.ipa
