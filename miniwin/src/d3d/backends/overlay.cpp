@@ -12,14 +12,19 @@
 #include <SDL3/SDL.h>
 
 // One frame's worth of overlay geometry (a handful of buttons; generously capped).
-static D3DTLVERTEX g_vertices[1024];
-static Uint16 g_indices[2048];
+static D3DTLVERTEX g_vertices[4096];
+static Uint16 g_indices[12288];
 static Uint32 g_vertexCount;
 static Uint32 g_indexCount;
 
+// User opacity multiplier for the whole overlay (RACERS_TOUCH_OPACITY), set per frame.
+static float g_opacity = 1.0f;
+
 static Uint32 Color(float p_alpha, Uint8 p_r, Uint8 p_g, Uint8 p_b)
 {
-	Uint32 a = (Uint32) (p_alpha * 255.0f + 0.5f);
+	float alpha = p_alpha * g_opacity;
+	alpha = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
+	Uint32 a = (Uint32) (alpha * 255.0f + 0.5f);
 	return (a << 24) | ((Uint32) p_r << 16) | ((Uint32) p_g << 8) | (Uint32) p_b;
 }
 
@@ -116,18 +121,48 @@ static void PushNgon(float p_cx, float p_cy, float p_radius, int p_sides, float 
 	}
 }
 
-// An unfilled circle from line segments (the steering origin ring).
-static void PushRing(float p_cx, float p_cy, float p_radius, float p_thickness, int p_segments, Uint32 p_color)
+static void PushDisc(float p_cx, float p_cy, float p_radius, int p_sides, Uint32 p_centerColor, Uint32 p_edgeColor)
 {
-	float prevX = p_cx + p_radius;
-	float prevY = p_cy;
-	for (int i = 1; i <= p_segments; i++) {
+	if (p_sides < 3 || !HasRoom((Uint32) p_sides + 1, (Uint32) p_sides * 3)) {
+		return;
+	}
+	Uint16 center = (Uint16) g_vertexCount;
+	PushVertex(p_cx, p_cy, p_centerColor);
+	for (int i = 0; i < p_sides; i++) {
+		float angle = (float) i * (2.0f * SDL_PI_F / (float) p_sides);
+		PushVertex(p_cx + SDL_cosf(angle) * p_radius, p_cy + SDL_sinf(angle) * p_radius, p_edgeColor);
+	}
+	for (int i = 0; i < p_sides; i++) {
+		g_indices[g_indexCount++] = center;
+		g_indices[g_indexCount++] = (Uint16) (center + 1 + i);
+		g_indices[g_indexCount++] = (Uint16) (center + 1 + (i + 1) % p_sides);
+	}
+}
+
+// A ring (annulus) as one triangle strip: two vertices per segment, much cheaper than
+// building it from line quads.
+static void PushAnnulus(float p_cx, float p_cy, float p_outer, float p_inner, int p_segments, Uint32 p_color)
+{
+	if (p_segments < 3 || !HasRoom((Uint32) p_segments * 2, (Uint32) p_segments * 6)) {
+		return;
+	}
+	Uint16 base = (Uint16) g_vertexCount;
+	for (int i = 0; i < p_segments; i++) {
 		float angle = (float) i * (2.0f * SDL_PI_F / (float) p_segments);
-		float x = p_cx + SDL_cosf(angle) * p_radius;
-		float y = p_cy + SDL_sinf(angle) * p_radius;
-		PushLine(prevX, prevY, x, y, p_thickness, p_color);
-		prevX = x;
-		prevY = y;
+		float c = SDL_cosf(angle);
+		float s = SDL_sinf(angle);
+		PushVertex(p_cx + c * p_outer, p_cy + s * p_outer, p_color);
+		PushVertex(p_cx + c * p_inner, p_cy + s * p_inner, p_color);
+	}
+	for (int i = 0; i < p_segments; i++) {
+		Uint16 a = (Uint16) (base + i * 2);
+		Uint16 b = (Uint16) (base + ((i + 1) % p_segments) * 2);
+		g_indices[g_indexCount++] = a;
+		g_indices[g_indexCount++] = (Uint16) (a + 1);
+		g_indices[g_indexCount++] = b;
+		g_indices[g_indexCount++] = b;
+		g_indices[g_indexCount++] = (Uint16) (a + 1);
+		g_indices[g_indexCount++] = (Uint16) (b + 1);
 	}
 }
 
@@ -139,7 +174,7 @@ static void PushIcon(const MiniwinTouchOverlayButton& p_button, Uint32 p_color)
 	float y = p_button.m_y + inset;
 	float w = p_button.m_w - inset * 2.0f;
 	float h = p_button.m_h - inset * 2.0f;
-	float stroke = p_button.m_w * 0.09f;
+	float stroke = p_button.m_w * 0.07f;
 
 	switch (p_button.m_icon) {
 	case MINIWIN_TOUCH_ICON_PAUSE:
@@ -190,6 +225,107 @@ static void PushIcon(const MiniwinTouchOverlayButton& p_button, Uint32 p_color)
 	}
 }
 
+struct OverlayAccent {
+	Uint8 m_r;
+	Uint8 m_g;
+	Uint8 m_b;
+	bool m_tintIcon;
+};
+
+static OverlayAccent AccentFor(int p_icon)
+{
+	switch (p_icon) {
+	case MINIWIN_TOUCH_ICON_BRAKE:
+		return {0xFF, 0x5C, 0x4F, true}; // stop red
+	case MINIWIN_TOUCH_ICON_POWERUP:
+		return {0x5E, 0xE0, 0x6E, true}; // boost green
+	case MINIWIN_TOUCH_ICON_SLIDE:
+		return {0xFF, 0xC4, 0x4F, true}; // skid amber
+	default:
+		return {0xFF, 0xFF, 0xFF, false};
+	}
+}
+
+// One round "glass" button: soft shadow, dark translucent plate, top sheen, an accent rim
+// and a press tint. `p_press` (0..1, eased by the caller) also shrinks it slightly.
+static void PushGlassButton(const MiniwinTouchOverlayButton& p_button, float p_press)
+{
+	OverlayAccent accent = AccentFor(p_button.m_icon);
+	float scale = 1.0f - 0.08f * p_press;
+	float radius = p_button.m_w * 0.5f * scale;
+	float cx = p_button.m_x + p_button.m_w * 0.5f;
+	float cy = p_button.m_y + p_button.m_h * 0.5f;
+
+	PushDisc(cx, cy + radius * 0.07f, radius * 1.22f, 48, Color(0.30f, 0, 0, 0), Color(0.0f, 0, 0, 0));
+	PushDisc(cx, cy, radius, 48, Color(0.46f + 0.10f * p_press, 0x12, 0x16, 0x24), Color(0.60f, 0x0A, 0x0D, 0x18));
+	if (p_press > 0.01f) {
+		PushDisc(
+			cx,
+			cy,
+			radius * 0.98f,
+			48,
+			Color(0.30f * p_press, accent.m_r, accent.m_g, accent.m_b),
+			Color(0.12f * p_press, accent.m_r, accent.m_g, accent.m_b)
+		);
+	}
+	PushDisc(
+		cx,
+		cy - radius * 0.32f,
+		radius * 0.58f,
+		32,
+		Color(0.16f, 0xFF, 0xFF, 0xFF),
+		Color(0.0f, 0xFF, 0xFF, 0xFF)
+	);
+	PushAnnulus(
+		cx,
+		cy,
+		radius,
+		radius * 0.93f,
+		64,
+		Color(accent.m_tintIcon ? 0.60f + 0.35f * p_press : 0.34f + 0.40f * p_press, accent.m_r, accent.m_g, accent.m_b)
+	);
+
+	// The glyph, scaled with the plate.
+	MiniwinTouchOverlayButton scaled = p_button;
+	scaled.m_x = cx - p_button.m_w * 0.5f * scale;
+	scaled.m_y = cy - p_button.m_h * 0.5f * scale;
+	scaled.m_w = p_button.m_w * scale;
+	scaled.m_h = p_button.m_h * scale;
+	float iconAlpha = 0.80f + 0.18f * p_press;
+	Uint32 iconColor =
+		accent.m_tintIcon ? Color(iconAlpha, accent.m_r, accent.m_g, accent.m_b) : Color(iconAlpha, 0xFF, 0xFF, 0xFF);
+	PushIcon(scaled, iconColor);
+}
+
+// Slim tilt gauge at the bottom centre: a thin track, a centre tick and a glowing thumb.
+static void PushTiltGauge(float p_drawableW, float p_drawableH, float p_tilt)
+{
+	float unit = p_drawableW < p_drawableH ? p_drawableW : p_drawableH;
+	float half = unit * 0.30f;
+	float cx = p_drawableW * 0.5f;
+	float cy = p_drawableH - unit * 0.09f;
+	float thick = unit * 0.006f;
+	PushQuad(cx - half, cy - thick * 0.5f, cx + half, cy + thick * 0.5f, Color(0.22f, 0xFF, 0xFF, 0xFF));
+	PushQuad(
+		cx - thick * 0.5f,
+		cy - unit * 0.016f,
+		cx + thick * 0.5f,
+		cy + unit * 0.016f,
+		Color(0.45f, 0xFF, 0xFF, 0xFF)
+	);
+	float magnitude = p_tilt < 0.0f ? -p_tilt : p_tilt;
+	float thumbX = cx - p_tilt * half; // positive steers left
+	PushDisc(
+		thumbX,
+		cy,
+		unit * 0.050f,
+		32,
+		Color(0.22f + 0.2f * magnitude, 0xFF, 0xFF, 0xFF),
+		Color(0.0f, 0xFF, 0xFF, 0xFF)
+	);
+	PushDisc(thumbX, cy, unit * 0.020f, 32, Color(0.95f, 0xFF, 0xFF, 0xFF), Color(0.70f, 0xFF, 0xFF, 0xFF));
+}
+
 void MiniwinOverlay_Emit(MiniwinRenderBackend* p_backend)
 {
 	if (!p_backend || p_backend->m_drawableW <= 0 || p_backend->m_drawableH <= 0) {
@@ -203,56 +339,48 @@ void MiniwinOverlay_Emit(MiniwinRenderBackend* p_backend)
 
 	g_vertexCount = 0;
 	g_indexCount = 0;
+	g_opacity = state.m_opacity > 0.0f ? state.m_opacity : 1.0f;
+
+	// Eased press state per button slot (time based, ~50 ms), so a tap eases in and out
+	// instead of snapping.
+	static float press[8] = {};
+	static Uint64 lastMs = 0;
+	Uint64 now = SDL_GetTicks();
+	float dt = lastMs ? (float) (now - lastMs) / 1000.0f : 0.016f;
+	lastMs = now;
+	if (dt > 0.1f) {
+		dt = 0.1f;
+	}
+	float ease = 1.0f - SDL_expf(-dt / 0.05f);
 
 	for (int i = 0; i < state.m_buttonCount; i++) {
 		const MiniwinTouchOverlayButton& button = state.m_buttons[i];
-		float plateAlpha = button.m_pressed ? 0.55f : 0.35f;
-		float iconAlpha = button.m_pressed ? 0.95f : 0.75f;
+		press[i] += ((button.m_pressed ? 1.0f : 0.0f) - press[i]) * ease;
+		PushGlassButton(button, press[i]);
+	}
 
-		Uint32 iconColor;
-		switch (button.m_icon) {
-		case MINIWIN_TOUCH_ICON_BRAKE:
-			iconColor = Color(iconAlpha, 0xE0, 0x30, 0x28); // stop red
-			break;
-		case MINIWIN_TOUCH_ICON_POWERUP:
-			iconColor = Color(iconAlpha, 0x40, 0xD0, 0x40); // boost-brick green
-			break;
-		case MINIWIN_TOUCH_ICON_SLIDE:
-			iconColor = Color(iconAlpha, 0xF0, 0xB0, 0x30); // skid amber
-			break;
-		default:
-			iconColor = Color(iconAlpha, 0xF0, 0xF0, 0xF0);
-			break;
-		}
-
-		PushNgon(
-			button.m_x + button.m_w * 0.5f,
-			button.m_y + button.m_h * 0.5f,
-			button.m_w * 0.5f,
-			12,
-			SDL_PI_F / 12.0f,
-			Color(plateAlpha, 0x14, 0x14, 0x14)
-		);
-		PushIcon(button, iconColor);
+	if (state.m_tiltActive) {
+		PushTiltGauge((float) p_backend->m_drawableW, (float) p_backend->m_drawableH, state.m_tiltValue);
 	}
 
 	if (state.m_steerActive) {
-		Uint32 ringColor = Color(0.30f, 0xF0, 0xF0, 0xF0);
-		PushRing(
-			state.m_steerOriginX,
-			state.m_steerOriginY,
-			state.m_steerRadius,
-			state.m_steerRadius * 0.06f,
-			20,
-			ringColor
-		);
-		PushNgon(
+		float r = state.m_steerRadius;
+		PushAnnulus(state.m_steerOriginX, state.m_steerOriginY, r, r * 0.94f, 64, Color(0.26f, 0xFF, 0xFF, 0xFF));
+		PushDisc(
 			state.m_steerThumbX,
 			state.m_steerThumbY,
-			state.m_steerRadius * 0.28f,
-			12,
-			0.0f,
-			Color(0.45f, 0xF0, 0xF0, 0xF0)
+			r * 0.62f,
+			32,
+			Color(0.22f, 0xFF, 0xFF, 0xFF),
+			Color(0.0f, 0xFF, 0xFF, 0xFF)
+		);
+		PushDisc(
+			state.m_steerThumbX,
+			state.m_steerThumbY,
+			r * 0.28f,
+			32,
+			Color(0.92f, 0xFF, 0xFF, 0xFF),
+			Color(0.62f, 0xFF, 0xFF, 0xFF)
 		);
 	}
 

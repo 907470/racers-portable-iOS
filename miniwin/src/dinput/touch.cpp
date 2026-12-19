@@ -52,6 +52,162 @@ static const float g_clusterCenterFrac = 0.46f; // right-edge action arc vertica
 static const float g_dialogSizeFrac = 0.14f;    // pause-dialog up / confirm / down
 static const Uint64 g_menuCursorGraceMs = 120;  // cursor override linger after finger-up
 
+// --- User settings ---
+// Read once from the environment (on iOS and the Vita env.txt feeds it, see CLAUDE.md):
+//   RACERS_TOUCH_SCALE=0.6..1.6   button size multiplier (default 1)
+//   RACERS_TOUCH_OPACITY=0.2..1   overlay opacity (default 1)
+//   RACERS_TOUCH_LEFT=1           left-handed: action cluster on the left, steering on the right
+//   RACERS_TILT=1                 steer by tilting the device (auto-accelerate; BRAKE still brakes)
+//   RACERS_TILT_SENS=0.5..2       tilt sensitivity (default 1; 1 = full lock at 35 degrees)
+//   RACERS_TILT_INVERT=1          flip the tilt direction
+//   RACERS_TOUCH_AUTOHIDE=0       keep the touch controls while a gamepad is connected
+
+struct TouchSettings {
+	float m_scale = 1.0f;
+	float m_opacity = 1.0f;
+	bool m_leftHanded = false;
+	bool m_tilt = false;
+	float m_tiltSensitivity = 1.0f;
+	bool m_tiltInvert = false;
+	bool m_autoHide = true;
+};
+
+static float EnvFloat(const char* p_name, float p_default, float p_min, float p_max)
+{
+	const char* env = SDL_getenv(p_name);
+	if (!env || !env[0]) {
+		return p_default;
+	}
+	float value = (float) SDL_atof(env);
+	return value < p_min ? p_min : (value > p_max ? p_max : value);
+}
+
+static bool EnvFlag(const char* p_name, bool p_default)
+{
+	const char* env = SDL_getenv(p_name);
+	if (!env || !env[0]) {
+		return p_default;
+	}
+	return SDL_atoi(env) != 0;
+}
+
+static const TouchSettings& Settings()
+{
+	static TouchSettings settings;
+	static bool loaded = false;
+	if (!loaded) {
+		loaded = true;
+		settings.m_scale = EnvFloat("RACERS_TOUCH_SCALE", 1.0f, 0.6f, 1.6f);
+		settings.m_opacity = EnvFloat("RACERS_TOUCH_OPACITY", 1.0f, 0.2f, 1.0f);
+		settings.m_leftHanded = EnvFlag("RACERS_TOUCH_LEFT", false);
+		settings.m_tilt = EnvFlag("RACERS_TILT", false);
+		settings.m_tiltSensitivity = EnvFloat("RACERS_TILT_SENS", 1.0f, 0.5f, 2.0f);
+		settings.m_tiltInvert = EnvFlag("RACERS_TILT_INVERT", false);
+		settings.m_autoHide = EnvFlag("RACERS_TOUCH_AUTOHIDE", true);
+	}
+	return settings;
+}
+
+// --- Tilt steering ---
+// The accelerometer's in-plane gravity direction is the steering-wheel angle: rotating the
+// device about the axis through the screen turns that direction by the same angle. The
+// neutral angle is captured when control (re)opens (GO, pause CONTINUE, recovery), so how
+// the device is held does not matter, only the turn from there.
+
+static SDL_Sensor* g_tiltSensor = nullptr;
+static bool g_tiltOpenTried = false;
+static bool g_tiltNeutralValid = false;
+static float g_tiltNeutral = 0.0f;
+static float g_tiltSmoothed = 0.0f;
+static Uint64 g_tiltLastMs = 0;
+
+static bool TiltActive()
+{
+	if (!Settings().m_tilt) {
+		return false;
+	}
+	if (!g_tiltOpenTried) {
+		g_tiltOpenTried = true;
+		if (SDL_InitSubSystem(SDL_INIT_SENSOR)) {
+			int count = 0;
+			SDL_SensorID* ids = SDL_GetSensors(&count);
+			for (int i = 0; ids && i < count; i++) {
+				if (SDL_GetSensorTypeForID(ids[i]) == SDL_SENSOR_ACCEL) {
+					g_tiltSensor = SDL_OpenSensor(ids[i]);
+					break;
+				}
+			}
+			SDL_free(ids);
+		}
+		SDL_Log(
+			"tilt steering: %s",
+			g_tiltSensor ? "accelerometer opened" : "no accelerometer found, using drag steering"
+		);
+	}
+	return g_tiltSensor != nullptr;
+}
+
+// Game steer value in [-1, 1], positive steers left (like the drag steer).
+static float TiltSteer()
+{
+	float data[3] = {0.0f, 0.0f, 0.0f};
+	if (!g_tiltSensor || !SDL_GetSensorData(g_tiltSensor, data, 3) || (data[0] == 0.0f && data[1] == 0.0f)) {
+		return g_tiltSmoothed;
+	}
+	float angle = SDL_atan2f(data[1], data[0]);
+	if (!g_tiltNeutralValid) {
+		g_tiltNeutralValid = true;
+		g_tiltNeutral = angle;
+		g_tiltSmoothed = 0.0f;
+	}
+	float delta = angle - g_tiltNeutral;
+	while (delta > SDL_PI_F) {
+		delta -= 2.0f * SDL_PI_F;
+	}
+	while (delta < -SDL_PI_F) {
+		delta += 2.0f * SDL_PI_F;
+	}
+	// Turning the device clockwise (as the player sees it) turns the gravity direction
+	// counter-clockwise in device axes, i.e. increases the angle; that steers right, which
+	// is negative here.
+	float fullLockRadians = (35.0f / Settings().m_tiltSensitivity) * (SDL_PI_F / 180.0f);
+	float raw = -delta / fullLockRadians;
+	if (Settings().m_tiltInvert) {
+		raw = -raw;
+	}
+	float mag = raw < 0.0f ? -raw : raw;
+	const float deadZone = 0.06f;
+	mag = mag <= deadZone ? 0.0f : (mag - deadZone) / (1.0f - deadZone);
+	if (mag > 1.0f) {
+		mag = 1.0f;
+	}
+	float target = raw < 0.0f ? -mag : mag;
+
+	// Light low-pass so sensor noise does not jitter the wheel (time-based, ~50 ms).
+	Uint64 now = SDL_GetTicks();
+	float dt = g_tiltLastMs ? (float) (now - g_tiltLastMs) / 1000.0f : 0.016f;
+	g_tiltLastMs = now;
+	float alpha = 1.0f - SDL_expf(-dt / 0.05f);
+	g_tiltSmoothed += (target - g_tiltSmoothed) * alpha;
+	return g_tiltSmoothed;
+}
+
+// A connected gamepad takes over the race controls: the touch controls hide and ignore fingers.
+static bool ControllerPresent()
+{
+	if (!Settings().m_autoHide) {
+		return false;
+	}
+	static bool present = false;
+	static Uint64 checkedAtMs = 0;
+	Uint64 now = SDL_GetTicks();
+	if (checkedAtMs == 0 || now - checkedAtMs > 500) {
+		checkedAtMs = now;
+		present = SDL_HasGamepad();
+	}
+	return present;
+}
+
 // --- State ---
 
 enum TouchButton {
@@ -148,6 +304,10 @@ static TouchMode CurrentMode()
 	if (g_playerOwner && g_multiPlayerSession) {
 		return TouchMode::Disabled;
 	}
+	// A gamepad drives the race: palms and stray taps on the screen must not steer.
+	if ((g_playerOwner || g_dialogPending) && ControllerPresent()) {
+		return TouchMode::Disabled;
+	}
 	// Dialog next: the control gate is closed while a dialog is open, but the
 	// session (and thus the owner claim) stays alive.
 	if (g_dialogPending) {
@@ -199,13 +359,14 @@ static void ComputeLayout(TouchLayout& p_layout)
 		}
 	}
 
-	float corner = g_cornerSizeFrac * unit;
+	const TouchSettings& cfg = Settings();
+	float corner = g_cornerSizeFrac * unit * cfg.m_scale;
 	float cornerMargin = g_cornerMarginFrac * unit;
-	float brake = g_brakeSizeFrac * unit;
-	float primary = g_primarySizeFrac * unit;
+	float brake = g_brakeSizeFrac * unit * cfg.m_scale;
+	float primary = g_primarySizeFrac * unit * cfg.m_scale;
 	float gap = g_clusterGapFrac * unit;
 	float margin = g_clusterMarginFrac * unit;
-	float dialog = g_dialogSizeFrac * unit;
+	float dialog = g_dialogSizeFrac * unit * cfg.m_scale;
 
 	// Compact thumb-well for the overlay only (min-based like the buttons, so it stays
 	// small in landscape); the real full-lock travel is g_steerTravelFrac of the width.
@@ -226,17 +387,20 @@ static void ComputeLayout(TouchLayout& p_layout)
 	// hugs the edge, POWER-UP sits up-and-in and SLIDE down-and-in, so the thumb sweeps
 	// the arc. g_clusterCenterFrac is nudged above mid-height so the lowest button
 	// clears the minimap.
-	float clusterCX = dw - insetR - margin - brake * 0.5f;
+	// Left-handed mirrors the cluster (and the dialog column) onto the left edge.
+	float clusterCX = cfg.m_leftHanded ? insetL + margin + brake * 0.5f : dw - insetR - margin - brake * 0.5f;
 	float clusterCY = dh * g_clusterCenterFrac;
 	float innerDX = brake * 0.35f + primary * 0.5f;
+	float innerX = cfg.m_leftHanded ? clusterCX + innerDX : clusterCX - innerDX;
 	p_layout.m_buttons[c_touchButtonBrake] = {clusterCX - brake * 0.5f, clusterCY - brake * 0.5f, brake, brake};
 	p_layout.m_buttons[c_touchButtonPowerup] =
-		{clusterCX - innerDX, clusterCY - brake * 0.5f - gap - primary, primary, primary};
-	p_layout.m_buttons[c_touchButtonSlide] = {clusterCX - innerDX, clusterCY + brake * 0.5f + gap, primary, primary};
+		{innerX - primary * 0.5f, clusterCY - brake * 0.5f - gap - primary, primary, primary};
+	p_layout
+		.m_buttons[c_touchButtonSlide] = {innerX - primary * 0.5f, clusterCY + brake * 0.5f + gap, primary, primary};
 
 	// Pause-dialog navigation column, right edge, vertically centered (the HUD is
 	// hidden while the dialog is open, so this shares the action cluster's home).
-	float dialogX = dw - insetR - margin - dialog;
+	float dialogX = cfg.m_leftHanded ? insetL + margin : dw - insetR - margin - dialog;
 	float dialogY = dh * 0.5f - dialog * 1.5f - gap;
 	p_layout.m_buttons[c_touchButtonDialogUp] = {dialogX, dialogY, dialog, dialog};
 	p_layout.m_buttons[c_touchButtonDialogConfirm] = {dialogX, dialogY + dialog + gap, dialog, dialog};
@@ -350,7 +514,8 @@ static unsigned ComputeButtons()
 	}
 	// Drive-by-touch: the held steering thumb throttles; an explicit BRAKE press wins
 	// so braking is real braking rather than the game's throttle+brake half-thrust.
-	if (steer && !brake) {
+	// With tilt steering there is no thumb to hold, so the throttle is always on.
+	if ((steer || TiltActive()) && !brake) {
 		bits |= MINIWIN_TOUCH_THROTTLE;
 	}
 	return bits;
@@ -425,7 +590,8 @@ static void HandleFingerDown(const SDL_TouchFingerEvent& p_finger)
 				PushKeyEvent(SDL_SCANCODE_ESCAPE, true);
 			}
 		}
-		else if (px < (float) g_drawableW * 0.5f && !RoleActive(TouchRole::Steer)) {
+		else if (!TiltActive() && !RoleActive(TouchRole::Steer) &&
+				 (Settings().m_leftHanded ? px >= (float) g_drawableW * 0.5f : px < (float) g_drawableW * 0.5f)) {
 			finger.m_role = TouchRole::Steer;
 		}
 		break;
@@ -531,6 +697,7 @@ void MiniwinTouch_ClaimPlayer(void* p_owner)
 		g_playerOwner = p_owner;
 		g_prevButtons = 0;
 		g_raceGateOpen = false;
+		g_tiltNeutralValid = false;
 	}
 }
 
@@ -570,6 +737,10 @@ bool MiniwinTouch_GetSteer(void* p_owner, float* p_steer)
 	if (!p_owner || p_owner != g_playerOwner || g_drawableW <= 0 || g_drawableH <= 0) {
 		return false;
 	}
+	if (TiltActive() && CurrentMode() == TouchMode::Race) {
+		*p_steer = TiltSteer();
+		return true;
+	}
 	for (int i = 0; i < g_fingerCount; i++) {
 		const TouchFinger& finger = g_fingers[i];
 		if (finger.m_role != TouchRole::Steer) {
@@ -601,6 +772,7 @@ bool MiniwinTouch_PollRaceButtons(void* p_owner, bool p_gate, unsigned* p_presse
 		// that happened inside the window need no edge.
 		g_raceGateOpen = true;
 		g_prevButtons = 0;
+		g_tiltNeutralValid = false; // re-centre the tilt wheel on wherever the device is held now
 	}
 	g_dialogPending = false; // race ticking again means any dialog is gone
 	unsigned current = ComputeButtons();
@@ -788,6 +960,10 @@ bool MiniwinTouch_GetOverlay(MiniwinTouchOverlayState* p_state, int p_drawableW,
 
 	p_state->m_buttonCount = 0;
 	p_state->m_steerActive = false;
+	p_state->m_opacity = Settings().m_opacity;
+	p_state->m_tiltActive = mode == TouchMode::Race && TiltActive();
+	p_state->m_tiltValue = p_state->m_tiltActive ? g_tiltSmoothed : 0.0f;
+	p_state->m_leftHanded = Settings().m_leftHanded;
 
 	if (mode == TouchMode::Race) {
 		FillOverlayButton(p_state, layout, c_touchButtonPause, MINIWIN_TOUCH_ICON_PAUSE);

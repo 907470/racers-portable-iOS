@@ -33,6 +33,10 @@ struct MiniwinTouchOverlayState {
 	float m_steerThumbX;
 	float m_steerThumbY;
 	float m_steerRadius;
+	float m_opacity;   // user opacity multiplier, 0.2..1
+	bool m_tiltActive; // tilt steering on: draw the tilt gauge instead of the drag ring
+	float m_tiltValue; // steer value in [-1, 1], positive = left
+	bool m_leftHanded;
 };
 
 // Fills the overlay draw list for the current touch mode and refreshes the touch

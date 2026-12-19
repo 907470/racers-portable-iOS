@@ -217,12 +217,8 @@ public:
 	) override;
 	void EndScene() override;
 	void Present() override;
-	void DrawOverlay(
-		const D3DTLVERTEX* p_vertices,
-		Uint32 p_vertexCount,
-		const Uint16* p_indices,
-		Uint32 p_indexCount
-	) override;
+	void DrawOverlay(const D3DTLVERTEX* p_vertices, Uint32 p_vertexCount, const Uint16* p_indices, Uint32 p_indexCount)
+		override;
 	SDL_Surface* ReadBackbuffer() override;
 
 private:
@@ -249,6 +245,10 @@ private:
 	SDL_GPUTexture* m_sceneDepth = nullptr;
 	int m_sceneW = 0;
 	int m_sceneH = 0;
+	// Presented region of the logical frame: all of it, or the 640x480 2D canvas corner
+	// while the game is in its menus at a wide display mode (see MiniwinSet2DCanvas).
+	int m_canvasW = 0;
+	int m_canvasH = 0;
 
 	// m_vpX/Y/W/H and m_drawableW/H live in the base class. The drawable size is taken
 	// from the acquired swapchain — authoritative for the viewport and scene target;
@@ -530,13 +530,21 @@ void MiniwinSdlGpuBackend::UpdateViewport()
 		return;
 	}
 
+	// [library:2d] Menus, loading screens and cinematics are laid out for 640x480, so at a
+	// wide display mode only that corner of the logical frame is presented.
+	int canvasW = m_width;
+	int canvasH = m_height;
+	MiniwinGet2DCanvas(m_width, m_height, &canvasW, &canvasH);
+	m_canvasW = canvasW;
+	m_canvasH = canvasH;
+
 	int vpW = dw;
 	int vpH = dh;
 	if (MiniwinGetScaleMode() == MINIWIN_SCALE_LETTERBOX) {
-		vpH = (int) ((float) dw * (float) m_height / (float) m_width);
+		vpH = (int) ((float) dw * (float) canvasH / (float) canvasW);
 		if (vpH > dh) {
 			vpH = dh;
-			vpW = (int) ((float) dh * (float) m_width / (float) m_height);
+			vpW = (int) ((float) dh * (float) canvasW / (float) canvasH);
 		}
 	}
 	m_vpX = (dw - vpW) / 2;
@@ -1190,8 +1198,10 @@ void MiniwinSdlGpuBackend::Present()
 		// Letterbox the scene into the swapchain; clear the borders to black.
 		SDL_GPUBlitInfo blit = {};
 		blit.source.texture = m_sceneColor;
-		blit.source.w = (Uint32) m_sceneW;
-		blit.source.h = (Uint32) m_sceneH;
+		// Only the presented (canvas) region of the scene; the whole scene normally.
+		bool cropped = m_canvasW > 0 && m_canvasH > 0 && m_width > 0 && m_height > 0;
+		blit.source.w = (Uint32) (cropped ? (long) m_sceneW * m_canvasW / m_width : m_sceneW);
+		blit.source.h = (Uint32) (cropped ? (long) m_sceneH * m_canvasH / m_height : m_sceneH);
 		blit.destination.texture = swapchain;
 		blit.destination.x = (Uint32) m_vpX;
 		blit.destination.y = (Uint32) m_vpY;

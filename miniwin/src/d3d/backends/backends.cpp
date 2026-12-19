@@ -460,7 +460,8 @@ MiniwinBackendId MiniwinBackendActive()
 // its viewport, and so asks for the canvas, inside its own Create.
 bool MiniwinBackend_Presents2DCanvas()
 {
-	return ResolveBackend() == MINIWIN_BACKEND_GXM;
+	MiniwinBackendId backend = ResolveBackend();
+	return backend == MINIWIN_BACKEND_GXM || backend == MINIWIN_BACKEND_SDLGPU;
 }
 
 int MiniwinBackend_EnumDrivers(MiniwinBackendId* p_out, int p_max)

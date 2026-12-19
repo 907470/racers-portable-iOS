@@ -270,23 +270,47 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
 	bool rendererFromCli = false;
 	bool pathFromCli = false;
 	g_commandLine[0] = '\0';
-#ifdef __vita__
-	// No command line on the Vita: RACERS_ARGS in env.txt supplies one, e.g.
+#if defined(__vita__) || defined(SDL_PLATFORM_IOS)
+	// No command line on the Vita or iOS: RACERS_ARGS in env.txt supplies one, e.g.
 	// "--scale stretch -novideo" (space separated, no quoting).
-	// Vita defaults, placed before RACERS_ARGS so it can override them: the display mode
-	// is the screen (the race renders at 960x544; the 640x480 menus are presented
-	// through the 2D canvas, see MiniwinSet2DCanvas) and the menus are stretched to it.
+	// Platform defaults, placed before RACERS_ARGS so it can override them: the display mode
+	// is the screen (the race renders at the full width; the 640x480 menus are presented
+	// through the 2D canvas, see MiniwinSet2DCanvas).
 	static char vitaArgsStorage[512];
 	static char* vitaArgv[32];
 	{
 		int count = 0;
 		char* save = nullptr;
 		vitaArgv[count++] = argv[0];
+#ifdef SDL_PLATFORM_IOS
+		// Logical frame 480 high and as wide as the screen's aspect ratio (a 19.5:9 iPhone
+		// gives about 1040x480). The race fills the screen; menus stay a centered 4:3.
+		static char iosHorzres[16];
+		float aspect = 4.0f / 3.0f;
+		SDL_Rect bounds;
+		if (SDL_GetDisplayBounds(SDL_GetPrimaryDisplay(), &bounds) && bounds.w > 0 && bounds.h > 0) {
+			float longSide = (float) (bounds.w > bounds.h ? bounds.w : bounds.h);
+			float shortSide = (float) (bounds.w > bounds.h ? bounds.h : bounds.w);
+			aspect = longSide / shortSide;
+		}
+		if (aspect < 4.0f / 3.0f) {
+			aspect = 4.0f / 3.0f;
+		}
+		if (aspect > 2.4f) {
+			aspect = 2.4f;
+		}
+		SDL_snprintf(iosHorzres, sizeof(iosHorzres), "%d", ((int) (480.0f * aspect / 8.0f + 0.5f)) * 8);
+		SDL_Log("display aspect %.3f -> logical frame %sx480", aspect, iosHorzres);
+		const char* vitaDefaults[] = {"-horzres", iosHorzres, "-vertres", "480"};
+#else
 		static const char* vitaDefaults[] = {"-horzres", "960", "-vertres", "544"};
+#endif
 		for (size_t i = 0; i < SDL_arraysize(vitaDefaults); i++) {
 			vitaArgv[count++] = const_cast<char*>(vitaDefaults[i]);
 		}
+#ifdef __vita__
 		MiniwinSetScaleMode(MINIWIN_SCALE_STRETCH);
+#endif
 		if (const char* extra = SDL_getenv("RACERS_ARGS")) {
 			SDL_strlcpy(vitaArgsStorage, extra, sizeof(vitaArgsStorage));
 			for (char* token = SDL_strtok_r(vitaArgsStorage, " ", &save); token && count < 31;

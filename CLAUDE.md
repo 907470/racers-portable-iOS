@@ -10,6 +10,21 @@ Cross-platform port (SDL3) of the [LEGO Racers decompilation](https://github.com
 - All platform work lives in `miniwin/` (DirectDraw/D3D6-IM, DirectSound, DirectInput 5 and a small Win32 surface over SDL3 + miniaudio) and `3rdparty/` (vendored FFmpeg n4.4.4 Indeo 5 decoder behind a minimal shim; `Indeo5_Open/Decode/Close`).
 - `clang-format` everything you touch (CI-enforced; the vendored FFmpeg sources under `3rdparty/ffmpeg-indeo5/` except the wrapper are exempt and must stay byte-unmodified).
 
+## iOS port
+
+Built by `.github/workflows/ios.yml` into an unsigned `.ipa` (`packaging/ios/`, icon credits in `ICON_CREDITS.md`). Game data (LEGO.JAM, `*.TUN`, `*.AVI`), `racers.log` and an optional `env.txt` live in the app's Documents folder (visible in the Files app). `env.txt` is `KEY=VALUE` per line and feeds the `RACERS_*` variables.
+
+Display: the logical frame is 480 high and as wide as the screen's aspect ratio (`-horzres`/`-vertres` defaults in `main.cpp`, e.g. ~1040x480 on a 19.5:9 iPhone). The race fills the screen; menus, loading screens and cinematics are a centered 4:3 through the 2D canvas, which the SDL GPU (Metal) backend presents like the GXM one (`MiniwinSdlGpuBackend::UpdateViewport` and the final blit). `RACERS_ARGS="-horzres 640 -vertres 480"` in env.txt goes back to plain 4:3.
+
+Touch settings (all optional, read once; `miniwin/src/dinput/touch.cpp`):
+
+- `RACERS_TOUCH_SCALE=0.6..1.6` button size, `RACERS_TOUCH_OPACITY=0.2..1` overlay opacity.
+- `RACERS_TOUCH_LEFT=1` left-handed: action buttons on the left, steering drag on the right half.
+- `RACERS_TILT=1` steer by tilting the device (accelerometer; the throttle is always on, BRAKE still brakes); `RACERS_TILT_SENS=0.5..2` (1 = full lock at 35 degrees), `RACERS_TILT_INVERT=1` flips the direction. The neutral angle is captured each time control opens (GO, pause CONTINUE, respawn).
+- `RACERS_TOUCH_AUTOHIDE=0` keeps the touch controls while a gamepad is connected (by default they hide and ignore fingers during races).
+
+The overlay look (glass discs, accent rims, eased press, tilt gauge) is `miniwin/src/d3d/backends/overlay.cpp`; it is pure vertex-colour geometry.
+
 ## Vita port documentation
 
 `packaging/vita/sce_sys/` holds the LiveArea assets. They reach the device only through a VPK
