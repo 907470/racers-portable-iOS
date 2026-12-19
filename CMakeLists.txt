@@ -252,6 +252,10 @@ if (RACERS_BUILD_APP)
       MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
       XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
     )
+    # Home Screen icons (named in Info.plist.in's CFBundleIcons); copied to the bundle root.
+    file(GLOB RACERS_IOS_ICONS "${PROJECT_SOURCE_DIR}/packaging/ios/icons/*.png")
+    target_sources(legoracers PRIVATE ${RACERS_IOS_ICONS})
+    set_source_files_properties(${RACERS_IOS_ICONS} PROPERTIES MACOSX_PACKAGE_LOCATION "")
   endif()
 
   if (VITA)
