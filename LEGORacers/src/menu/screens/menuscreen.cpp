@@ -274,7 +274,8 @@ void MenuScreen::ApplyWidgetDefaults(MenuWidget::CreateParams* p_createParams)
 	if (!p_createParams->m_parent && (p_createParams->m_flags & 1)) {
 		if (p_createParams->m_name[0]) {
 			MenuInputBindingTable::IconBinding* entry =
-				(MenuInputBindingTable::IconBinding*) GetMenuInputBindings()->ResolveEntryByName(p_createParams->m_name
+				(MenuInputBindingTable::IconBinding*) GetMenuInputBindings()->ResolveEntryByName(
+					p_createParams->m_name
 				);
 
 			if (entry) {
@@ -296,7 +297,8 @@ void MenuScreen::ApplyIconDefaults(MenuIcon::CreateParams* p_createParams)
 	if (!p_createParams->m_parent && p_createParams->m_attachToParent) {
 		if (p_createParams->m_resolveParentByName) {
 			MenuInputBindingTable::IconBinding* entry =
-				(MenuInputBindingTable::IconBinding*) GetMenuInputBindings()->ResolveEntryByName(p_createParams->m_name
+				(MenuInputBindingTable::IconBinding*) GetMenuInputBindings()->ResolveEntryByName(
+					p_createParams->m_name
 				);
 			p_createParams->m_parentId = entry->m_id;
 		}
