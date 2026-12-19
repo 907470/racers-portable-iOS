@@ -24,7 +24,12 @@ public:
 		c_flagBmpSource = 0x0008,
 		c_flagTgaSource = 0x0010,
 		c_flagColorKeyed = 0x0020,
-		c_flagBit11 = 0x0800
+		c_flagBit11 = 0x0800,
+		// [library:2d] Runtime-rendered hi-res atlas (see miniwin/hirefont.h): bits 16-19 hold the atlas
+		// pixels per logical pixel. Only the low 16 bits ever reach the texture flags.
+		c_flagHiRes = 0x01000000,
+		c_atlasScaleShift = 16,
+		c_atlasScaleMask = 0xf
 	};
 
 	GolFontBase();
@@ -96,6 +101,13 @@ public:
 	}
 
 	void SetColor(LegoU32 p_color) { m_colorPacked = p_color; }
+
+	// [library:2d] Texture pixels per logical glyph pixel (1 for the original bitmap fonts).
+	LegoS32 AtlasScale() const
+	{
+		LegoS32 scale = (m_flags >> c_atlasScaleShift) & c_atlasScaleMask;
+		return (m_flags & c_flagHiRes) && scale ? scale : 1;
+	}
 	void SetColor(const ColorRGBA& p_color) { m_color = p_color; }
 
 protected:

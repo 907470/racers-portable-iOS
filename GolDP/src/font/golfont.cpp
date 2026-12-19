@@ -12,6 +12,7 @@
 #include "render/rectangle.h"
 #include "surface/gold3dtexture.h"
 
+#include <miniwin/hirefont.h> // [library:2d]
 #include <stdlib.h>
 #include <string.h>
 
@@ -27,6 +28,17 @@ extern GolTgaFile g_tgaFile;
 extern GolBmpFile g_bmpFile;
 
 extern const ColorRGBA g_transparentBlack;
+
+// [library:2d] Hi-res atlases carry real alpha: blend smoothly and filter linearly instead of colour-keying.
+static void ApplyHiResMaterial(GolMaterialParams& p_params, LegoU32 p_fontFlags)
+{
+	if (p_fontFlags & GolFontBase::c_flagHiRes) {
+		p_params.m_flags &= ~(GolMaterial::c_flagNoAlphaBlend | GolMaterial::c_flagPointFilter);
+		p_params.m_flags |= GolMaterial::c_flagAlphaBlend | GolMaterial::c_flagLinearFilter;
+		p_params.m_srcBlend = 6;  // source alpha
+		p_params.m_destBlend = 8; // inverse source alpha
+	}
+}
 
 // FUNCTION: GOLDP 0x100043d0
 GolFont::GolFont()
@@ -45,6 +57,7 @@ GolFont::~GolFont()
 // FUNCTION: GOLDP 0x10004520
 void GolFont::Clear()
 {
+	MiniwinHiResFont_Release(this); // [library:2d]
 	m_sourceImage.Destroy();
 	ReleaseSurfaces();
 	GolFontBase::Clear();
@@ -79,6 +92,13 @@ void GolFont::Load(const LegoChar* p_name, GolD3DRenderDevice* p_renderer)
 
 	ScanGlyphs(p_name);
 
+	// [library:2d] Replace the bitmap with a runtime-rendered hi-res atlas when one is configured.
+	if (MiniwinHiResFont_Wanted() && BuildHiRes(p_renderer)) {
+		LayoutHiRes(p_renderer);
+		::qsort(m_glyphs, m_glyphCount, sizeof(Glyph), GolFontBase::CompareGlyphChars);
+		return;
+	}
+
 	GolSurfaceFormat textureFormat;
 	g_fontSourceImage = &m_sourceImage;
 	GolSurfaceFormat surfaceFormat = m_sourceImage.GetTextureFormat();
@@ -108,6 +128,12 @@ void GolFont::ReleaseSurfaces()
 // FUNCTION: GOLDP 0x10004720
 void GolFont::RefreshSurfaces(GolD3DRenderDevice* p_renderer)
 {
+	// [library:2d]
+	if (m_flags & c_flagHiRes) {
+		LayoutHiRes(p_renderer);
+		return;
+	}
+
 	GolSurfaceFormat textureFormat;
 
 	g_fontSourceImage = &m_sourceImage;
@@ -156,6 +182,7 @@ void GolFont::CreateSurfaces(GolD3DRenderDevice* p_renderer, GolSurfaceFormat* p
 		params.m_alphaRef = 0;
 		params.m_srcBlend = 1;
 		params.m_destBlend = 0;
+		ApplyHiResMaterial(params, m_flags); // [library:2d]
 
 		material->SetParams(p_renderer, params);
 		material->Create(*p_renderer);
@@ -184,6 +211,7 @@ void GolFont::CreateSurfaces(GolD3DRenderDevice* p_renderer, GolSurfaceFormat* p
 		params.m_alphaRef = 0;
 		params.m_srcBlend = 1;
 		params.m_destBlend = 0;
+		ApplyHiResMaterial(params, m_flags); // [library:2d]
 
 		GolSoftwareMaterial* material = &m_materials[m_surfaceCount - 1];
 		params.m_texture = &m_textures[m_surfaceCount - 1];
@@ -221,6 +249,28 @@ void GolFont::SelectSurface(LegoU32 p_index)
 // FUNCTION: GOLDP 0x10004c20
 void GolFont::DrawGlyph(Rect* p_sourceRect, Rect* p_destRect)
 {
+	// [library:2d] A hi-res glyph cell carries outline padding around the advance box: sample it and widen
+	// the quad by the same amount.
+	Rect paddedSource;
+	LegoFloat padX = 0.0f;
+	LegoFloat padY = 0.0f;
+	if (m_flags & c_flagHiRes) {
+		LegoS32 pad = MiniwinHiResFont_Padding(AtlasScale());
+		LegoS32 sourceWidth = p_sourceRect->m_right - p_sourceRect->m_left;
+		LegoS32 sourceHeight = p_sourceRect->m_bottom - p_sourceRect->m_top;
+		if (sourceWidth > 0 && sourceHeight > 0) {
+			padX = static_cast<LegoFloat>(pad) * static_cast<LegoFloat>(p_destRect->m_right - p_destRect->m_left) /
+				   static_cast<LegoFloat>(sourceWidth);
+			padY = static_cast<LegoFloat>(pad) * static_cast<LegoFloat>(p_destRect->m_bottom - p_destRect->m_top) /
+				   static_cast<LegoFloat>(sourceHeight);
+		}
+		paddedSource.m_left = p_sourceRect->m_left - pad;
+		paddedSource.m_top = p_sourceRect->m_top - pad;
+		paddedSource.m_right = p_sourceRect->m_right + pad;
+		paddedSource.m_bottom = p_sourceRect->m_bottom + pad;
+		p_sourceRect = &paddedSource;
+	}
+
 	LegoS32 sourceBottom = p_sourceRect->m_bottom - 1;
 	D3DTLVERTEX vertices[4];
 
@@ -228,15 +278,15 @@ void GolFont::DrawGlyph(Rect* p_sourceRect, Rect* p_destRect)
 	vertices[1].sz = 0.0f;
 	vertices[2].sz = 0.0f;
 
-	vertices[0].sx = (static_cast<LegoFloat>(p_destRect->m_left));
+	vertices[0].sx = (static_cast<LegoFloat>(p_destRect->m_left)) - padX;
 	vertices[3].sz = 0.0f;
 	vertices[0].rhw = 1.0f;
-	vertices[0].sy = (static_cast<LegoFloat>(p_destRect->m_top));
+	vertices[0].sy = (static_cast<LegoFloat>(p_destRect->m_top)) - padY;
 	vertices[1].rhw = 1.0f;
 	vertices[2].rhw = 1.0f;
 	vertices[1].sx = vertices[0].sx;
-	vertices[1].sy = (static_cast<LegoFloat>(p_destRect->m_bottom));
-	vertices[2].sx = (static_cast<LegoFloat>(p_destRect->m_right));
+	vertices[1].sy = (static_cast<LegoFloat>(p_destRect->m_bottom)) + padY;
+	vertices[2].sx = (static_cast<LegoFloat>(p_destRect->m_right)) + padX;
 	vertices[3].sx = vertices[2].sx;
 	vertices[2].sy = vertices[0].sy;
 	vertices[3].rhw = 1.0f;
@@ -358,4 +408,155 @@ void GolFont::CopyGlyphsToTextures(
 void GolFont::EndDrawing()
 {
 	// empty
+}
+
+// [library:2d] Renders the glyph strip from the configured TrueType font and sets the layout to match.
+LegoBool32 GolFont::BuildHiRes(GolD3DRenderDevice* p_renderer)
+{
+	GolSurfaceFormat requested;
+	requested.m_redBitMask = 0x00ff0000;
+	requested.m_grnBitMask = 0x0000ff00;
+	requested.m_bluBitMask = 0x000000ff;
+	requested.m_alpBitMask = 0xff000000;
+	requested.m_bitsPerPixel = 32;
+
+	GolSurfaceFormat actual;
+	p_renderer->SelectTextureFormat(requested, &actual, FALSE);
+	if (actual.GetAlphaBitCount() < 4 || actual.m_paletteMask || actual.m_intensityMask ||
+		(actual.m_bitsPerPixel != 16 && actual.m_bitsPerPixel != 32)) {
+		return FALSE;
+	}
+
+	LegoS32 scale = MiniwinHiResFont_Scale();
+	LegoS32 count = m_glyphCount;
+	LegoU16* chars = new LegoU16[count];
+	LegoU16* widths = new LegoU16[count];
+	for (LegoS32 i = 0; i < count; i++) {
+		chars[i] = m_glyphs[i].m_char;
+	}
+
+	LegoBool32 ok = m_fontHeight * scale + 2 * MiniwinHiResFont_Padding(scale) <= c_hiResMaxAtlas &&
+					MiniwinHiResFont_Render(this, chars, count, m_fontHeight, scale, widths);
+	if (ok) {
+		for (LegoS32 i = 0; i < count; i++) {
+			if (widths[i] * scale + 2 * MiniwinHiResFont_Padding(scale) > c_hiResMaxAtlas) {
+				ok = FALSE;
+			}
+		}
+	}
+
+	if (ok) {
+		for (LegoS32 i = 0; i < count; i++) {
+			m_glyphs[i].m_width = widths[i];
+		}
+		m_spaceWidth = widths[0];
+		m_flags = (m_flags & ~(c_flagColorKeyed | (c_atlasScaleMask << c_atlasScaleShift))) | c_flagHiRes |
+				  (static_cast<LegoU32>(scale) << c_atlasScaleShift);
+	}
+	else {
+		MiniwinHiResFont_Release(this);
+	}
+
+	delete[] chars;
+	delete[] widths;
+	return ok;
+}
+
+// [library:2d] Packs the hi-res glyph cells into square atlases, creates the surfaces and fills them.
+void GolFont::LayoutHiRes(GolD3DRenderDevice* p_renderer)
+{
+	GolSurfaceFormat requested;
+	requested.m_redBitMask = 0x00ff0000;
+	requested.m_grnBitMask = 0x0000ff00;
+	requested.m_bluBitMask = 0x000000ff;
+	requested.m_alpBitMask = 0xff000000;
+	requested.m_bitsPerPixel = 32;
+
+	GolSurfaceFormat textureFormat;
+	p_renderer->SelectTextureFormat(requested, &textureFormat, FALSE);
+
+	const LegoS32 scale = AtlasScale();
+	const LegoS32 pad = MiniwinHiResFont_Padding(scale);
+	const LegoS32 cellH = m_fontHeight * scale + 2 * pad;
+
+	// Shelf packing into the smallest square atlas that holds everything (several atlases past the maximum).
+	// A glyph's position is the origin of its unpadded cell.
+	LegoU32 size = 256;
+	LegoU32 surfaces = 0;
+	for (;; size *= 2) {
+		LegoBool32 fits = TRUE;
+		LegoU32 x = 0;
+		LegoU32 y = 0;
+		LegoU32 surface = 0;
+		for (LegoS32 i = 0; i < m_glyphCount; i++) {
+			LegoU32 cellW = m_glyphs[i].m_width * scale + 2 * pad;
+			if (cellW > size || cellH > static_cast<LegoS32>(size)) {
+				fits = FALSE;
+			}
+			if (x + cellW > size) {
+				x = 0;
+				y += cellH;
+			}
+			if (y + cellH > size) {
+				surface++;
+				x = 0;
+				y = 0;
+			}
+			m_glyphs[i].m_textureX = static_cast<undefined2>(x + pad);
+			m_glyphs[i].m_textureY = static_cast<undefined2>(y + pad);
+			m_glyphs[i].m_surfaceIndex = static_cast<undefined2>(surface);
+			x += cellW;
+		}
+		surfaces = surface + 1;
+		if ((surfaces == 1 && fits) || size >= c_hiResMaxAtlas) {
+			break;
+		}
+	}
+
+	m_surfaceCount = surfaces;
+	m_maxTextureWidth = size;
+	m_maxTextureHeight = size;
+	m_textureWidth = size;
+	m_textureHeight = size;
+
+	CreateSurfaces(p_renderer, &textureFormat);
+	CopyHiResGlyphs(&textureFormat);
+}
+
+// [library:2d]
+void GolFont::CopyHiResGlyphs(const GolSurfaceFormat* p_textureFormat)
+{
+	const LegoS32 pad = MiniwinHiResFont_Padding(AtlasScale());
+
+	for (LegoU32 surface = 0; surface < m_surfaceCount; surface++) {
+		GolD3DTexture* texture = GetTexture(surface);
+
+		LegoU8* destPixels;
+		LegoU32 destPitch;
+		texture->LockPixels(&destPixels, &destPitch, GolSurface::c_lockRequestWrite);
+		::memset(destPixels, 0, static_cast<size_t>(destPitch) * texture->GetHeight());
+
+		for (LegoS32 i = 0; i < m_glyphCount; i++) {
+			if (m_glyphs[i].m_surfaceIndex != surface) {
+				continue;
+			}
+
+			LegoU8* dest =
+				destPixels + destPitch * (m_glyphs[i].m_textureY - pad) +
+				((static_cast<LegoU32>(p_textureFormat->m_bitsPerPixel) * (m_glyphs[i].m_textureX - pad) + 7) >> 3);
+			MiniwinHiResFont_CopyGlyph(
+				this,
+				m_glyphs[i].m_char,
+				dest,
+				destPitch,
+				p_textureFormat->m_bitsPerPixel,
+				p_textureFormat->m_redBitMask,
+				p_textureFormat->m_grnBitMask,
+				p_textureFormat->m_bluBitMask,
+				p_textureFormat->m_alpBitMask
+			);
+		}
+
+		texture->UnlockPixels();
+	}
 }

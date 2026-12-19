@@ -35,6 +35,7 @@
 #include <float.h>
 #include <golerror.h>
 #include <golstream.h>
+#include <miniwin/hirefont.h> // [library:2d]
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -569,7 +570,9 @@ LegoBool32 MenuManager::LoadLocalizedMenuResources(LegoU32 p_languageIndex, Lego
 
 		menuTextStrings->Load("menutext.srf");
 		raceStrings->Load("circuit.srf");
+		MiniwinHiResFont_BeginScope(); // [library:2d]
 		m_fontTable->LoadFontDefinitions(m_renderer, "GFonts", m_gameContext.m_context->m_useBinaryFiles);
+		MiniwinHiResFont_EndScope(); // [library:2d]
 
 		if (g_hashTable) {
 			g_hashTable->SetCurrentEntryFromString("MENUDATA");

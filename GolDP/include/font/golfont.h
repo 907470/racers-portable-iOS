@@ -34,8 +34,14 @@ public:
 
 private:
 	enum {
-		c_fontMaterialFlags = 0x92aaa
+		c_fontMaterialFlags = 0x92aaa,
+		c_hiResMaxAtlas = 2048 // [library:2d]
 	};
+
+	// [library:2d] Optional runtime-rendered hi-res atlas (miniwin/hirefont.h).
+	LegoBool32 BuildHiRes(GolD3DRenderDevice* p_renderer);
+	void LayoutHiRes(GolD3DRenderDevice* p_renderer);
+	void CopyHiResGlyphs(const GolSurfaceFormat* p_textureFormat);
 
 	void CopyGlyphsToTextures(
 		GolD3DRenderDevice* p_renderer,

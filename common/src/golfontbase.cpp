@@ -1040,6 +1040,7 @@ LegoS32 GolFontBase::DrawGlyphRun(
 	LegoFloat spacing = static_cast<LegoFloat>(font->m_charSpacing) * p_scaleX;
 	LegoFloat inverseScaleX = 1.0f / p_scaleX;
 	LegoFloat inverseScaleY = 1.0f / p_scaleY;
+	LegoS32 atlasScale = font->AtlasScale(); // [library:2d]
 
 	font->BeginDrawing(p_renderer, p_count);
 
@@ -1074,10 +1075,17 @@ LegoS32 GolFontBase::DrawGlyphRun(
 
 				sourceRect.m_left = glyph->m_textureX;
 				sourceRect.m_top = glyph->m_textureY;
-				sourceRect.m_right = sourceRect.m_left + glyph->m_width;
-				sourceRect.m_bottom = sourceRect.m_top + font->m_fontHeight;
+				// [library:2d] The atlas of a hi-res font holds `atlasScale` texels per logical pixel.
+				sourceRect.m_right = sourceRect.m_left + glyph->m_width * atlasScale;
+				sourceRect.m_bottom = sourceRect.m_top + font->m_fontHeight * atlasScale;
 
-				font->ClipRects(&clipRect, &sourceRect, &destRect, inverseScaleX, inverseScaleY);
+				font->ClipRects(
+					&clipRect,
+					&sourceRect,
+					&destRect,
+					inverseScaleX * static_cast<LegoFloat>(atlasScale),
+					inverseScaleY * static_cast<LegoFloat>(atlasScale)
+				);
 
 				if (!selectedSurface) {
 					font->SelectSurface(surface);

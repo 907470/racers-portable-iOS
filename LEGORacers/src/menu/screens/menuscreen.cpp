@@ -29,6 +29,7 @@
 #include "render/gold3drenderdevice.h"
 #include "render/goldrawstate.h"
 
+#include <miniwin/hirefont.h> // [library:2d]
 #include <string.h>
 
 DECOMP_SIZE_ASSERT(MenuScreen, 0x290)
@@ -185,7 +186,9 @@ LegoBool32 MenuScreen::LoadImagesAndFonts(MenuScreenCreateParams* p_createParams
 
 	if (!GolStream::FindFile(fileName)) {
 		m_fontTable = m_golExport->CreateFontTable();
+		MiniwinHiResFont_BeginScope(); // [library:2d]
 		m_fontTable->LoadFontDefinitions(m_renderer, fileName, p_createParams->m_useBinaryFiles);
+		MiniwinHiResFont_EndScope(); // [library:2d]
 	}
 
 	return TRUE;
@@ -271,8 +274,7 @@ void MenuScreen::ApplyWidgetDefaults(MenuWidget::CreateParams* p_createParams)
 	if (!p_createParams->m_parent && (p_createParams->m_flags & 1)) {
 		if (p_createParams->m_name[0]) {
 			MenuInputBindingTable::IconBinding* entry =
-				(MenuInputBindingTable::IconBinding*) GetMenuInputBindings()->ResolveEntryByName(
-					p_createParams->m_name
+				(MenuInputBindingTable::IconBinding*) GetMenuInputBindings()->ResolveEntryByName(p_createParams->m_name
 				);
 
 			if (entry) {
@@ -294,8 +296,7 @@ void MenuScreen::ApplyIconDefaults(MenuIcon::CreateParams* p_createParams)
 	if (!p_createParams->m_parent && p_createParams->m_attachToParent) {
 		if (p_createParams->m_resolveParentByName) {
 			MenuInputBindingTable::IconBinding* entry =
-				(MenuInputBindingTable::IconBinding*) GetMenuInputBindings()->ResolveEntryByName(
-					p_createParams->m_name
+				(MenuInputBindingTable::IconBinding*) GetMenuInputBindings()->ResolveEntryByName(p_createParams->m_name
 				);
 			p_createParams->m_parentId = entry->m_id;
 		}

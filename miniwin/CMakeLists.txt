@@ -21,6 +21,9 @@ add_library(miniwin STATIC
   src/d3d/backends/backends.cpp
   src/d3d/backends/overlay.cpp
 
+  # Optional runtime-rendered menu fonts (stb_truetype)
+  src/font/hirefont.cpp
+
   # DirectSound
   src/dsound/dsound.cpp
 
@@ -91,6 +94,7 @@ target_include_directories(miniwin
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/internal"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/d3d/backends"
+    "${PROJECT_SOURCE_DIR}/3rdparty/stb"
 )
 
 # POSIX shims for MSVC-specific CRT headers (<io.h>); real Windows provides these natively.
