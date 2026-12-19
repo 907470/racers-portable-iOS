@@ -1401,6 +1401,8 @@ void RaceSession::CreateCameras()
 	LegoU32 height = renderTargetInfo->GetHeight();
 	LegoU32 i = 0;
 
+	// [library:3d] The aspect ratio follows the render target (640x480 gives the original 4:3), so wide
+	// display modes show more of the scene instead of stretching it.
 	if (m_context->m_playerCount > 0) {
 		do {
 			GolCamera* camera = m_golExport->CreateCamera();
@@ -1411,7 +1413,7 @@ void RaceSession::CreateCameras()
 					m_context->m_cameraFov - 25.0f,
 					m_context->m_cameraNearClip,
 					m_context->m_cameraFarClip,
-					2.6666667f
+					static_cast<LegoFloat>(width) / static_cast<LegoFloat>(height >> 1) // [library:3d]
 				);
 			}
 			else {
@@ -1419,7 +1421,7 @@ void RaceSession::CreateCameras()
 					m_context->m_cameraFov,
 					m_context->m_cameraNearClip,
 					m_context->m_cameraFarClip,
-					1.3333334f
+					static_cast<LegoFloat>(width) / static_cast<LegoFloat>(height) // [library:3d]
 				);
 			}
 
