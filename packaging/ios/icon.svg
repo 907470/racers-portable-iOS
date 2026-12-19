@@ -1,49 +1,40 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1b2a6b"/>
-      <stop offset="0.55" stop-color="#2f5fd0"/>
-      <stop offset="1" stop-color="#58b6ff"/>
-    </linearGradient>
-    <pattern id="chk" width="128" height="128" patternUnits="userSpaceOnUse">
-      <rect width="128" height="128" fill="#ffffff"/>
-      <rect width="64" height="64" fill="#111827"/>
-      <rect x="64" y="64" width="64" height="64" fill="#111827"/>
-    </pattern>
-    <clipPath id="corner"><polygon points="1024,0 1024,380 644,0"/></clipPath>
-  </defs>
-  <rect width="1024" height="1024" fill="url(#bg)"/>
-  <!-- checkered corner flag -->
-  <g clip-path="url(#corner)"><rect x="640" y="0" width="384" height="384" fill="url(#chk)" opacity="0.95"/></g>
-  <!-- speed lines -->
-  <g stroke="#ffffff" stroke-linecap="round" opacity="0.55">
-    <line x1="60" y1="470" x2="250" y2="470" stroke-width="18"/>
-    <line x1="110" y1="540" x2="300" y2="540" stroke-width="14"/>
-    <line x1="40" y1="610" x2="230" y2="610" stroke-width="12"/>
-  </g>
-  <!-- ground shadow -->
-  <ellipse cx="560" cy="760" rx="360" ry="34" fill="#0b1236" opacity="0.45"/>
-  <!-- kart -->
+  <title>LEGO Racers portable icon</title>
+  <rect width="1024" height="1024" fill="#ffee00"/>
+  <!-- checkered flag block, top-left (flat squares) -->
   <g>
-    <!-- rear spoiler -->
-    <rect x="262" y="430" width="30" height="110" rx="8" fill="#b91c1c"/>
-    <rect x="226" y="412" width="140" height="36" rx="12" fill="#facc15"/>
-    <!-- body -->
-    <path d="M280 540 L280 640 Q280 668 308 668 L800 668 Q840 668 856 632 L884 566 Q890 548 870 544 L700 520 L610 470 L440 470 L400 540 Z" fill="#ef4444"/>
-    <!-- stripe -->
-    <path d="M300 600 L860 600 L850 626 Q842 640 826 640 L300 640 Z" fill="#facc15"/>
-    <!-- windscreen / cockpit -->
-    <path d="M452 486 L596 486 L664 534 L420 534 Z" fill="#cfe9ff"/>
-    <rect x="404" y="528" width="276" height="30" rx="10" fill="#1f2937"/>
-    <!-- nose block -->
-    <rect x="770" y="548" width="112" height="56" rx="14" fill="#facc15"/>
-    <!-- wheels -->
-    <g>
-      <circle cx="394" cy="682" r="92" fill="#111827"/><circle cx="394" cy="682" r="46" fill="#9ca3af"/><circle cx="394" cy="682" r="16" fill="#374151"/>
-      <circle cx="770" cy="682" r="92" fill="#111827"/><circle cx="770" cy="682" r="46" fill="#9ca3af"/><circle cx="770" cy="682" r="16" fill="#374151"/>
+    <rect x="70" y="80" width="280" height="140" fill="#ffffff"/>
+    <g fill="#000000">
+      <rect x="70" y="80" width="70" height="70"/><rect x="210" y="80" width="70" height="70"/>
+      <rect x="140" y="150" width="70" height="70"/><rect x="280" y="150" width="70" height="70"/>
     </g>
+    <rect x="70" y="80" width="280" height="140" fill="none" stroke="#000" stroke-width="10" stroke-linejoin="round"/>
   </g>
-  <!-- wordmark -->
-  <text x="512" y="930" text-anchor="middle" font-family="Poppins" font-weight="900" font-size="168" letter-spacing="6" fill="#0b1236" stroke="#0b1236" stroke-width="22" stroke-linejoin="round">RACERS</text>
-  <text x="512" y="930" text-anchor="middle" font-family="Poppins" font-weight="900" font-size="168" letter-spacing="6" fill="#facc15">RACERS</text>
+  <g transform="translate(0,-30)">
+  <!-- speed lines -->
+  <g stroke="#ffffff" stroke-linecap="round">
+    <line x1="60" y1="470" x2="250" y2="470" stroke-width="26"/>
+    <line x1="110" y1="550" x2="290" y2="550" stroke-width="22"/>
+    <line x1="40" y1="630" x2="230" y2="630" stroke-width="18"/>
+  </g>
+  <!-- kart: stacked bars like a brick wall -->
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <!-- rear wing -->
+    <rect x="258" y="360" width="22" height="170" fill="#ff0000" stroke="#000" stroke-width="8"/>
+    <rect x="214" y="336" width="150" height="44" fill="#0000ff" stroke="#000" stroke-width="8"/>
+    <!-- cab -->
+    <path d="M400 520 L478 396 L650 396 L736 520 Z" fill="#ff0000" stroke="#000" stroke-width="8"/>
+    <path d="M440 510 L500 420 L560 420 L560 510 Z" fill="#00ffff" stroke="#000" stroke-width="8"/>
+    <path d="M588 420 L640 420 L694 510 L588 510 Z" fill="#00ffff" stroke="#000" stroke-width="8"/>
+    <!-- body bars -->
+    <rect x="236" y="516" width="660" height="62" fill="#0000ff" stroke="#000" stroke-width="8"/>
+    <rect x="236" y="578" width="660" height="62" fill="#ff0000" stroke="#000" stroke-width="8"/>
+    <rect x="236" y="640" width="660" height="50" fill="#ffffff" stroke="#000" stroke-width="8"/>
+    <!-- nose block -->
+    <rect x="816" y="540" width="108" height="100" rx="10" fill="#ffee00" stroke="#000" stroke-width="8"/>
+    <!-- wheels -->
+    <circle cx="396" cy="716" r="104" fill="#000"/><circle cx="396" cy="716" r="48" fill="#ffffff" stroke="#000" stroke-width="8"/><circle cx="396" cy="716" r="14" fill="#000"/>
+    <circle cx="768" cy="716" r="104" fill="#000"/><circle cx="768" cy="716" r="48" fill="#ffffff" stroke="#000" stroke-width="8"/><circle cx="768" cy="716" r="14" fill="#000"/>
+  </g>
+</g>
 </svg>
