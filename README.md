@@ -57,6 +57,11 @@ To achieve our goal of platform independence, we need to replace any Windows-onl
 | DirectShow, Indeo 5 (Video playback) | In-tree AVI demuxer + Indeo 5 decoder (vendored from [FFmpeg](https://ffmpeg.org/) n4.4.4, byte-exact against ffmpeg), [SDL3](https://www.libsdl.org/) | ✅ |
 | Windows Registry (Language selection) | Command line (`--language`) | ✅ |
 
+## Credits
+
+- **RacersFont** (`3rdparty/racersfont/`), the open-source recreation of the LEGO Racers menu font by Davide Azzaretto ("Envy", envyniv), GPL-3.0, from [907470/RacersFont](https://github.com/907470/RacersFont).
+- [stb_truetype](https://github.com/nothings/stb) (public domain), used to draw that font at runtime.
+
 ## Building
 
 This project uses the [CMake](https://cmake.org/) build system, which allows for a high degree of versatility regarding compilers and development environments.

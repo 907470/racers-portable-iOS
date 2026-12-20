@@ -7,6 +7,7 @@
 #include <cmath>
 #include <map>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #if defined(__clang__) || defined(__GNUC__)
@@ -79,14 +80,30 @@ void Initialize(State& p_state)
 	const char* scope = SDL_getenv("RACERS_FONT_SCOPE");
 	p_state.m_scopeAll = scope && SDL_strcasecmp(scope, "all") == 0;
 
-	const char* path = SDL_getenv("RACERS_FONT_FILE");
-	if (!path || !*path) {
-		path = "StartlingFont.ttf";
+	// Search order: RACERS_FONT_FILE, RacersFont.otf in the game folder (the working directory), then next to
+	// the executable / in the app bundle.
+	std::vector<std::string> candidates;
+	if (const char* env = SDL_getenv("RACERS_FONT_FILE")) {
+		if (*env) {
+			candidates.push_back(env);
+		}
 	}
-	if (!ReadFile(path, p_state.m_ttf)) {
-		// Absent is the normal case: stay silent unless the file was asked for.
+	candidates.push_back("RacersFont.otf");
+	if (const char* base = SDL_GetBasePath()) {
+		candidates.push_back(std::string(base) + "RacersFont.otf");
+	}
+
+	const char* path = nullptr;
+	for (const std::string& candidate : candidates) {
+		if (ReadFile(candidate.c_str(), p_state.m_ttf)) {
+			path = candidate.c_str();
+			break;
+		}
+	}
+	if (!path) {
+		// Absent is the normal case: stay silent unless a file was asked for.
 		if (SDL_getenv("RACERS_FONT_FILE")) {
-			SDL_Log("Hi-res font: cannot read '%s'", path);
+			SDL_Log("Hi-res font: cannot read '%s'", SDL_getenv("RACERS_FONT_FILE"));
 		}
 		return;
 	}
@@ -146,6 +163,72 @@ uint32_t Pack(
 		return (value << shift) & p_mask;
 	};
 	return place(p_a, p_alp) | place(p_r, p_red) | place(p_g, p_grn) | place(p_b, p_blu);
+}
+
+// Squared-distance transform of one line (Felzenszwalb and Huttenlocher).
+void DistanceLine(const float* p_in, int p_n, float* p_out, int* p_v, float* p_z)
+{
+	const float inf = 1e20f;
+	int k = 0;
+	p_v[0] = 0;
+	p_z[0] = -inf;
+	p_z[1] = inf;
+	for (int q = 1; q < p_n; q++) {
+		float s;
+		for (;;) {
+			const int v = p_v[k];
+			s = ((p_in[q] + (float) q * q) - (p_in[v] + (float) v * v)) / (2.0f * q - 2.0f * v);
+			if (s <= p_z[k] && k > 0) {
+				k--;
+			}
+			else {
+				break;
+			}
+		}
+		k++;
+		p_v[k] = q;
+		p_z[k] = s;
+		p_z[k + 1] = inf;
+	}
+	k = 0;
+	for (int q = 0; q < p_n; q++) {
+		while (p_z[k + 1] < q) {
+			k++;
+		}
+		const float d = (float) (q - p_v[k]);
+		p_out[q] = d * d + p_in[p_v[k]];
+	}
+}
+
+// Distance in pixels from every pixel to the nearest "ink" pixel (0 inside the ink).
+void DistanceToInk(const std::vector<unsigned char>& p_ink, int p_w, int p_h, std::vector<float>& p_dist)
+{
+	const float inf = 1e20f;
+	const int n = std::max(p_w, p_h);
+	std::vector<float> line(n), result(n), z(n + 1);
+	std::vector<int> v(n);
+	p_dist.assign((size_t) p_w * p_h, 0.0f);
+	for (int i = 0; i < p_w * p_h; i++) {
+		p_dist[i] = p_ink[i] ? 0.0f : inf;
+	}
+	for (int x = 0; x < p_w; x++) {
+		for (int y = 0; y < p_h; y++) {
+			line[y] = p_dist[(size_t) y * p_w + x];
+		}
+		DistanceLine(line.data(), p_h, result.data(), v.data(), z.data());
+		for (int y = 0; y < p_h; y++) {
+			p_dist[(size_t) y * p_w + x] = result[y];
+		}
+	}
+	for (int y = 0; y < p_h; y++) {
+		for (int x = 0; x < p_w; x++) {
+			line[x] = p_dist[(size_t) y * p_w + x];
+		}
+		DistanceLine(line.data(), p_w, result.data(), v.data(), z.data());
+		for (int x = 0; x < p_w; x++) {
+			p_dist[(size_t) y * p_w + x] = std::sqrt(result[x]);
+		}
+	}
 }
 } // namespace
 
@@ -220,11 +303,6 @@ bool MiniwinHiResFont_Render(
 	// Baseline inside the padded cell, centring the glyph box on the line box.
 	const float baseline = radius + (innerH - (ascent - descent) * scale) * 0.5f + ascent * scale;
 
-	// Signed distance field: 128 at the contour, growing inwards, reaching 0 at `reach` pixels outside.
-	const float reach = radius + 1.5f;
-	const float distScale = 128.0f / reach;
-	const int sdfPadding = radius + 2;
-
 	Strip strip;
 	for (int i = 0; i < p_count; i++) {
 		const uint16_t ch = p_chars[i];
@@ -247,13 +325,35 @@ bool MiniwinHiResFont_Render(
 		cell.m_argb.assign((size_t) cell.m_cellW * cell.m_cellH, 0);
 
 		if (!blank) {
-			int w = 0, h = 0, xoff = 0, yoff = 0;
-			unsigned char* sdf =
-				stbtt_GetGlyphSDF(info, scale, glyph, sdfPadding, 128, distScale, &w, &h, &xoff, &yoff);
-			if (sdf) {
+			// Anti-aliased coverage from the font's own rasteriser (robust to overlapping contours), then a
+			// distance transform of the ink for the outline.
+			int bx0, by0, bx1, by1;
+			stbtt_GetGlyphBitmapBox(info, glyph, scale, scale, &bx0, &by0, &bx1, &by1);
+			const int margin = radius + 2;
+			const int w = bx1 - bx0 + 2 * margin;
+			const int h = by1 - by0 + 2 * margin;
+			if (w > 0 && h > 0 && bx1 > bx0 && by1 > by0) {
+				std::vector<unsigned char> coverage((size_t) w * h, 0);
+				stbtt_MakeGlyphBitmap(
+					info,
+					coverage.data() + (size_t) margin * w + margin,
+					bx1 - bx0,
+					by1 - by0,
+					w,
+					scale,
+					scale,
+					glyph
+				);
+				std::vector<unsigned char> ink((size_t) w * h, 0);
+				for (size_t k = 0; k < ink.size(); k++) {
+					ink[k] = coverage[k] >= 128 ? 1 : 0;
+				}
+				std::vector<float> distance;
+				DistanceToInk(ink, w, h, distance);
+
 				const float originX = radius + (logicalW * p_scale - advancePx) * 0.5f;
-				const int left = (int) std::lround(originX) + xoff;
-				const int top = (int) std::lround(baseline) + yoff;
+				const int left = (int) std::lround(originX) + bx0 - margin;
+				const int top = (int) std::lround(baseline) + by0 - margin;
 				for (int y = 0; y < h; y++) {
 					const int dy = top + y;
 					if (dy < 0 || dy >= cell.m_cellH) {
@@ -264,10 +364,10 @@ bool MiniwinHiResFont_Render(
 						if (dx < 0 || dx >= cell.m_cellW) {
 							continue;
 						}
-						// Signed distance to the contour in pixels, positive inside.
-						const float d = (sdf[(size_t) y * w + x] - 128.0f) / distScale;
-						const float fill = std::clamp(d + 0.5f, 0.0f, 1.0f);
-						const float outline = std::clamp(d + radius + 0.5f, 0.0f, 1.0f);
+						const size_t at = (size_t) y * w + x;
+						const float fill = coverage[at] / 255.0f;
+						// Full outline strength within `radius` pixels of the ink, one pixel of falloff.
+						const float outline = ink[at] ? 1.0f : std::clamp(radius + 1.0f - distance[at], 0.0f, 1.0f);
 						// White fill over a black outline, straight alpha.
 						const float a = fill + outline * (1.0f - fill);
 						if (a <= 0.0f) {
@@ -278,7 +378,6 @@ bool MiniwinHiResFont_Render(
 						cell.m_argb[(size_t) dy * cell.m_cellW + dx] = (a8 << 24) | (c8 << 16) | (c8 << 8) | c8;
 					}
 				}
-				stbtt_FreeSDF(sdf, nullptr);
 			}
 		}
 		strip.m_cells[ch] = std::move(cell);

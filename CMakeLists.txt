@@ -256,6 +256,11 @@ if (RACERS_BUILD_APP)
     file(GLOB RACERS_IOS_ICONS "${PROJECT_SOURCE_DIR}/packaging/ios/icons/*.png")
     target_sources(legoracers PRIVATE ${RACERS_IOS_ICONS})
     set_source_files_properties(${RACERS_IOS_ICONS} PROPERTIES MACOSX_PACKAGE_LOCATION "")
+
+    # Menu font (RacersFont, GPL-3.0, see 3rdparty/racersfont/README.md), found through SDL_GetBasePath().
+    set(RACERS_IOS_FONT "${PROJECT_SOURCE_DIR}/3rdparty/racersfont/RacersFont.otf")
+    target_sources(legoracers PRIVATE ${RACERS_IOS_FONT})
+    set_source_files_properties(${RACERS_IOS_FONT} PROPERTIES MACOSX_PACKAGE_LOCATION "")
   endif()
 
   if (VITA)
