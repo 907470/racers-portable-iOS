@@ -73,6 +73,29 @@ public:
 		Uint32 p_indexCount
 	) = 0;
 
+	// [library:2d] Like DrawOverlay but sampling texture `p_textureId` (RGBA, from CreateTexture) modulated by
+	// the vertex colour, for the settings panel's text. Only backends that return true from
+	// SupportsOverlayText implement it.
+	virtual bool SupportsOverlayText() const { return false; }
+	virtual void DrawOverlayTextured(
+		const D3DTLVERTEX* p_vertices,
+		Uint32 p_vertexCount,
+		const Uint16* p_indices,
+		Uint32 p_indexCount,
+		Uint32 p_textureId
+	)
+	{
+		(void) p_vertices;
+		(void) p_vertexCount;
+		(void) p_indices;
+		(void) p_indexCount;
+		(void) p_textureId;
+	}
+
+	// [library:3d] Live graphics options (the settings panel): 0 = the game's own filtering, 1 = smooth
+	// (bilinear + mip-maps) for 3D geometry, 2 = smooth with anisotropic filtering. No-op elsewhere.
+	virtual void SetTextureFilterMode(int p_mode) { (void) p_mode; }
+
 	// Reads the current backbuffer into an SDL_Surface (caller owns it).
 	virtual SDL_Surface* ReadBackbuffer() = 0;
 

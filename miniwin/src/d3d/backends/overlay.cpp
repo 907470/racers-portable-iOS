@@ -7,6 +7,7 @@
 #include "overlay.h"
 
 #include "renderbackend.h"
+#include "settings.h"
 #include "touchoverlay.h"
 
 #include <SDL3/SDL.h>
@@ -326,7 +327,7 @@ static void PushTiltGauge(float p_drawableW, float p_drawableH, float p_tilt)
 	PushDisc(thumbX, cy, unit * 0.020f, 32, Color(0.95f, 0xFF, 0xFF, 0xFF), Color(0.70f, 0xFF, 0xFF, 0xFF));
 }
 
-void MiniwinOverlay_Emit(MiniwinRenderBackend* p_backend)
+static void EmitTouchOverlay(MiniwinRenderBackend* p_backend)
 {
 	if (!p_backend || p_backend->m_drawableW <= 0 || p_backend->m_drawableH <= 0) {
 		return;
@@ -387,4 +388,10 @@ void MiniwinOverlay_Emit(MiniwinRenderBackend* p_backend)
 	if (g_vertexCount && g_indexCount) {
 		p_backend->DrawOverlay(g_vertices, g_vertexCount, g_indices, g_indexCount);
 	}
+}
+
+void MiniwinOverlay_Emit(MiniwinRenderBackend* p_backend)
+{
+	EmitTouchOverlay(p_backend);
+	MiniwinSettings_Emit(p_backend);
 }

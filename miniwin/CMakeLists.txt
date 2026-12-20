@@ -24,6 +24,9 @@ add_library(miniwin STATIC
   # Optional runtime-rendered menu fonts (stb_truetype)
   src/font/hirefont.cpp
 
+  # In-app settings panel
+  src/settings/settings.cpp
+
   # DirectSound
   src/dsound/dsound.cpp
 

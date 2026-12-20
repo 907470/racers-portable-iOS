@@ -26,6 +26,7 @@
 //                exclusive-mode race input.
 
 #include "renderbackend.h"
+#include "settings.h"
 #include "touchoverlay.h"
 
 #include <miniwin/miniwinapp.h>
@@ -91,12 +92,13 @@ static bool EnvFlag(const char* p_name, bool p_default)
 	return SDL_atoi(env) != 0;
 }
 
+static bool g_settingsLoaded = false;
+
 static const TouchSettings& Settings()
 {
 	static TouchSettings settings;
-	static bool loaded = false;
-	if (!loaded) {
-		loaded = true;
+	if (!g_settingsLoaded) {
+		g_settingsLoaded = true;
 		settings.m_scale = EnvFloat("RACERS_TOUCH_SCALE", 1.0f, 0.6f, 1.6f);
 		settings.m_opacity = EnvFloat("RACERS_TOUCH_OPACITY", 1.0f, 0.2f, 1.0f);
 		settings.m_leftHanded = EnvFlag("RACERS_TOUCH_LEFT", false);
@@ -580,6 +582,11 @@ static void HandleFingerDown(const SDL_TouchFingerEvent& p_finger)
 	float px = p_finger.x * (float) g_drawableW;
 	float py = p_finger.y * (float) g_drawableH;
 
+	// [library:input] The settings gear/panel sits above everything else in the menus.
+	if (MiniwinSettings_HandleDown(px, py, CurrentMode() == TouchMode::Menu)) {
+		return; // role stays Ignored
+	}
+
 	switch (CurrentMode()) {
 	case TouchMode::Race: {
 		TouchButton hit = HitTestButtons(layout, px, py, c_touchButtonPause, c_touchButtonBrake);
@@ -998,4 +1005,15 @@ bool MiniwinTouch_GetOverlay(MiniwinTouchOverlayState* p_state, int p_drawableW,
 	}
 
 	return p_state->m_buttonCount > 0;
+}
+
+// [library:input] Settings panel hooks.
+void MiniwinTouch_ReloadSettings()
+{
+	g_settingsLoaded = false;
+}
+
+bool MiniwinTouch_MenuActive()
+{
+	return g_everTouched && TouchLayerEnabled() && CurrentMode() == TouchMode::Menu;
 }

@@ -18,6 +18,7 @@
 
 #include <miniwin/miniwinapp.h>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -217,6 +218,18 @@ public:
 	) override;
 	void EndScene() override;
 	void Present() override;
+	bool SupportsOverlayText() const override { return true; }
+	void DrawOverlayTextured(
+		const D3DTLVERTEX* p_vertices,
+		Uint32 p_vertexCount,
+		const Uint16* p_indices,
+		Uint32 p_indexCount,
+		Uint32 p_textureId
+	) override
+	{
+		DrawOverlayImpl(p_vertices, p_vertexCount, p_indices, p_indexCount, p_textureId);
+	}
+	void SetTextureFilterMode(int p_mode) override;
 	void DrawOverlay(const D3DTLVERTEX* p_vertices, Uint32 p_vertexCount, const Uint16* p_indices, Uint32 p_indexCount)
 		override;
 	SDL_Surface* ReadBackbuffer() override;
@@ -227,6 +240,16 @@ private:
 	SDL_GPUGraphicsPipeline* EnsureOverlayPipeline();
 	SDL_GPUTexture* TextureFor(Uint32 p_id) const;
 	void UploadPixels(SDL_GPUTexture* p_texture, int p_width, int p_height, const void* p_rgba, bool p_mipmaps);
+	void DrawOverlayImpl(
+		const D3DTLVERTEX* p_vertices,
+		Uint32 p_vertexCount,
+		const Uint16* p_indices,
+		Uint32 p_indexCount,
+		Uint32 p_textureId
+	);
+	void BuildSamplers();
+	void ReleaseSamplers();
+	void ChooseSampleCount();
 	SDL_GPUTexture* CreateSolidTexture(Uint32 p_rgba);
 	void EnsureSceneTargets();
 	void UpdateViewport();
@@ -242,6 +265,11 @@ private:
 	SDL_GPUTextureFormat m_depthFormat = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
 
 	SDL_GPUTexture* m_sceneColor = nullptr;
+	// [library:3d] Multisampled scene target (resolved into m_sceneColor) when anti-aliasing is on.
+	SDL_GPUTexture* m_sceneColorMS = nullptr;
+	SDL_GPUSampleCount m_sampleCount = SDL_GPU_SAMPLECOUNT_1;
+	int m_filterMode = 0;
+	std::unordered_set<Uint32> m_mippedTextures;
 	SDL_GPUTexture* m_sceneDepth = nullptr;
 	int m_sceneW = 0;
 	int m_sceneH = 0;
@@ -302,12 +330,9 @@ MiniwinSdlGpuBackend::~MiniwinSdlGpuBackend()
 	for (auto& entry : m_textures) {
 		SDL_ReleaseGPUTexture(m_device, entry.second);
 	}
-	for (auto& row : m_samplers) {
-		for (SDL_GPUSampler* sampler : row) {
-			if (sampler) {
-				SDL_ReleaseGPUSampler(m_device, sampler);
-			}
-		}
+	ReleaseSamplers();
+	if (m_sceneColorMS) {
+		SDL_ReleaseGPUTexture(m_device, m_sceneColorMS);
 	}
 	if (m_dummyTexture) {
 		SDL_ReleaseGPUTexture(m_device, m_dummyTexture);
@@ -431,12 +456,71 @@ bool MiniwinSdlGpuBackend::Init(SDL_Window* p_window)
 		return false;
 	}
 
+	if (const char* filter = SDL_getenv("RACERS_TEX_FILTER")) {
+		m_filterMode = SDL_clamp(SDL_atoi(filter), 0, 2);
+	}
+	ChooseSampleCount();
+	BuildSamplers();
+
+	m_dummyTexture = CreateSolidTexture(0xFFFFFFFF);
+
+	UpdateViewport();
+	return true;
+}
+
+// [library:3d] RACERS_MSAA=0|2|4 (default 4): the largest supported count not above the request.
+void MiniwinSdlGpuBackend::ChooseSampleCount()
+{
+	int requested = 4;
+	if (const char* env = SDL_getenv("RACERS_MSAA")) {
+		if (env[0]) {
+			requested = SDL_atoi(env);
+		}
+	}
+	m_sampleCount = SDL_GPU_SAMPLECOUNT_1;
+	const SDL_GPUSampleCount candidates[] = {SDL_GPU_SAMPLECOUNT_4, SDL_GPU_SAMPLECOUNT_2};
+	const int counts[] = {4, 2};
+	for (int i = 0; i < 2; i++) {
+		if (requested >= counts[i] && SDL_GPUTextureSupportsSampleCount(m_device, m_colorFormat, candidates[i]) &&
+			SDL_GPUTextureSupportsSampleCount(m_device, m_depthFormat, candidates[i])) {
+			m_sampleCount = candidates[i];
+			break;
+		}
+	}
+	SDL_LogInfo(LOG_CATEGORY_MINIWIN, "Anti-aliasing: requested %dx, using %dx", requested, 1 << (int) m_sampleCount);
+}
+
+void MiniwinSdlGpuBackend::ReleaseSamplers()
+{
+	for (auto& row : m_samplers) {
+		for (SDL_GPUSampler*& sampler : row) {
+			if (sampler) {
+				SDL_ReleaseGPUSampler(m_device, sampler);
+				sampler = nullptr;
+			}
+		}
+	}
+}
+
+// [library:3d] Mode 0 keeps the original behaviour (the game's own filter choice, base mip level only).
+// Modes 1 and 2 add trilinear mip-mapping (and 8x anisotropy for mode 2) to the linear samplers; 3D
+// draws are also forced onto those in ReplayCommands.
+void MiniwinSdlGpuBackend::BuildSamplers()
+{
+	ReleaseSamplers();
 	for (int linear = 0; linear < 2; linear++) {
 		for (int wrap = 0; wrap < 2; wrap++) {
 			SDL_GPUSamplerCreateInfo info = {};
 			info.min_filter = linear ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
 			info.mag_filter = linear ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
 			info.mipmap_mode = linear ? SDL_GPU_SAMPLERMIPMAPMODE_LINEAR : SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+			if (linear && m_filterMode >= 1) {
+				info.max_lod = 1000.0f;
+				if (m_filterMode >= 2) {
+					info.enable_anisotropy = true;
+					info.max_anisotropy = 8.0f;
+				}
+			}
 			SDL_GPUSamplerAddressMode address =
 				wrap ? SDL_GPU_SAMPLERADDRESSMODE_REPEAT : SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
 			info.address_mode_u = address;
@@ -445,11 +529,16 @@ bool MiniwinSdlGpuBackend::Init(SDL_Window* p_window)
 			m_samplers[linear][wrap] = SDL_CreateGPUSampler(m_device, &info);
 		}
 	}
+}
 
-	m_dummyTexture = CreateSolidTexture(0xFFFFFFFF);
-
-	UpdateViewport();
-	return true;
+void MiniwinSdlGpuBackend::SetTextureFilterMode(int p_mode)
+{
+	p_mode = SDL_clamp(p_mode, 0, 2);
+	if (p_mode == m_filterMode || !m_device) {
+		return;
+	}
+	m_filterMode = p_mode;
+	BuildSamplers();
 }
 
 // Small helper kept out-of-line to avoid clutter in Init.
@@ -458,7 +547,8 @@ SDL_GPUTexture* CreateSceneTexture(
 	SDL_GPUTextureFormat p_format,
 	int p_w,
 	int p_h,
-	SDL_GPUTextureUsageFlags p_usage
+	SDL_GPUTextureUsageFlags p_usage,
+	SDL_GPUSampleCount p_samples = SDL_GPU_SAMPLECOUNT_1
 )
 {
 	SDL_GPUTextureCreateInfo info = {};
@@ -469,7 +559,7 @@ SDL_GPUTexture* CreateSceneTexture(
 	info.height = (Uint32) p_h;
 	info.layer_count_or_depth = 1;
 	info.num_levels = 1;
-	info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+	info.sample_count = p_samples;
 	return SDL_CreateGPUTexture(p_device, &info);
 }
 
@@ -498,6 +588,10 @@ void MiniwinSdlGpuBackend::EnsureSceneTargets()
 	if (m_sceneDepth) {
 		SDL_ReleaseGPUTexture(m_device, m_sceneDepth);
 	}
+	if (m_sceneColorMS) {
+		SDL_ReleaseGPUTexture(m_device, m_sceneColorMS);
+		m_sceneColorMS = nullptr;
+	}
 	m_sceneColor = CreateSceneTexture(
 		m_device,
 		m_colorFormat,
@@ -505,8 +599,27 @@ void MiniwinSdlGpuBackend::EnsureSceneTargets()
 		height,
 		SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER
 	);
-	m_sceneDepth =
-		CreateSceneTexture(m_device, m_depthFormat, width, height, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+	m_sceneDepth = CreateSceneTexture(
+		m_device,
+		m_depthFormat,
+		width,
+		height,
+		SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET,
+		m_sampleCount
+	);
+	if (m_sampleCount != SDL_GPU_SAMPLECOUNT_1) {
+		m_sceneColorMS = CreateSceneTexture(
+			m_device,
+			m_colorFormat,
+			width,
+			height,
+			SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+			m_sampleCount
+		);
+		if (!m_sceneColorMS) {
+			SDL_LogError(LOG_CATEGORY_MINIWIN, "Multisampled scene target failed: %s", SDL_GetError());
+		}
+	}
 	m_sceneW = width;
 	m_sceneH = height;
 }
@@ -640,6 +753,7 @@ SDL_GPUGraphicsPipeline* MiniwinSdlGpuBackend::PipelineFor(const MiniwinRasterSt
 	info.target_info.num_color_targets = 1;
 	info.target_info.depth_stencil_format = m_depthFormat;
 	info.target_info.has_depth_stencil_target = true;
+	info.multisample_state.sample_count = m_sceneColorMS ? m_sampleCount : SDL_GPU_SAMPLECOUNT_1;
 
 	SDL_GPUGraphicsPipeline* pipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
 	if (!pipeline) {
@@ -662,7 +776,9 @@ Uint32 MiniwinSdlGpuBackend::CreateTexture(int p_width, int p_height, const void
 	info.layer_count_or_depth = 1;
 	info.num_levels = 1;
 	info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-	if (p_mipmaps) {
+	// [library:3d] The smooth filter modes need mip levels; textures made while one is on get them.
+	const bool mipmaps = p_mipmaps || (m_filterMode >= 1 && p_width >= 8 && p_height >= 8);
+	if (mipmaps) {
 		int maxDim = SDL_max(p_width, p_height);
 		int levels = 1;
 		while ((maxDim >>= 1) > 0) {
@@ -680,7 +796,10 @@ Uint32 MiniwinSdlGpuBackend::CreateTexture(int p_width, int p_height, const void
 
 	Uint32 id = m_nextTextureId++;
 	m_textures[id] = texture;
-	UpdateTexture(id, p_width, p_height, p_rgba, p_mipmaps);
+	if (mipmaps) {
+		m_mippedTextures.insert(id);
+	}
+	UpdateTexture(id, p_width, p_height, p_rgba, mipmaps);
 	return id;
 }
 
@@ -734,7 +853,7 @@ void MiniwinSdlGpuBackend::UploadPixels(
 
 void MiniwinSdlGpuBackend::UpdateTexture(Uint32 p_id, int p_width, int p_height, const void* p_rgba, bool p_mipmaps)
 {
-	UploadPixels(TextureFor(p_id), p_width, p_height, p_rgba, p_mipmaps);
+	UploadPixels(TextureFor(p_id), p_width, p_height, p_rgba, p_mipmaps || m_mippedTextures.count(p_id) != 0);
 }
 
 SDL_GPUTexture* MiniwinSdlGpuBackend::CreateSolidTexture(Uint32 p_rgba)
@@ -759,6 +878,7 @@ void MiniwinSdlGpuBackend::DestroyTexture(Uint32 p_id)
 	if (found != m_textures.end()) {
 		SDL_ReleaseGPUTexture(m_device, found->second);
 		m_textures.erase(found);
+		m_mippedTextures.erase(p_id);
 	}
 }
 
@@ -891,6 +1011,13 @@ void MiniwinSdlGpuBackend::ReplayCommands()
 		colorTarget.texture = m_sceneColor;
 		colorTarget.load_op = p_clearColor ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
 		colorTarget.store_op = SDL_GPU_STOREOP_STORE;
+		if (m_sceneColorMS) {
+			// [library:3d] Render into the multisampled target; resolve into the scene texture every
+			// pass and keep the samples so the next pass can continue from them.
+			colorTarget.texture = m_sceneColorMS;
+			colorTarget.resolve_texture = m_sceneColor;
+			colorTarget.store_op = SDL_GPU_STOREOP_RESOLVE_AND_STORE;
+		}
 		colorTarget.clear_color = {p_r, p_g, p_b, 1.0f};
 		SDL_GPUDepthStencilTargetInfo depthTarget = {};
 		depthTarget.texture = m_sceneDepth;
@@ -940,7 +1067,10 @@ void MiniwinSdlGpuBackend::ReplayCommands()
 		}
 		SDL_GPUTextureSamplerBinding samplerBinding = {};
 		samplerBinding.texture = texture;
-		samplerBinding.sampler = m_samplers[command.m_state.textureLinear ? 1 : 0][command.m_state.textureWrap ? 1 : 0];
+		// [library:3d] Depth-tested draws are 3D geometry: the smooth filter modes apply to those only, so
+		// 2D art and fonts keep the game's own (usually point) filtering.
+		bool linear = command.m_state.textureLinear || (m_filterMode >= 1 && command.m_state.zEnable);
+		samplerBinding.sampler = m_samplers[linear ? 1 : 0][command.m_state.textureWrap ? 1 : 0];
 		SDL_BindGPUFragmentSamplers(m_pass, 0, &samplerBinding, 1);
 
 		SDL_GPUBufferBinding vertexBinding = {};
@@ -1049,6 +1179,17 @@ void MiniwinSdlGpuBackend::DrawOverlay(
 	Uint32 p_indexCount
 )
 {
+	DrawOverlayImpl(p_vertices, p_vertexCount, p_indices, p_indexCount, 0);
+}
+
+void MiniwinSdlGpuBackend::DrawOverlayImpl(
+	const D3DTLVERTEX* p_vertices,
+	Uint32 p_vertexCount,
+	const Uint16* p_indices,
+	Uint32 p_indexCount,
+	Uint32 p_textureId
+)
+{
 	if (!m_cmdbuf || !m_swapchainTexture || !p_vertexCount || !p_indexCount) {
 		return;
 	}
@@ -1143,14 +1284,16 @@ void MiniwinSdlGpuBackend::DrawOverlay(
 	vertexUniforms.m_viewport[1] = (float) m_drawableH;
 	SDL_PushGPUVertexUniformData(m_cmdbuf, 0, &vertexUniforms, sizeof(vertexUniforms));
 
+	// [library:2d] A texture id (the settings panel's glyph atlas) switches the ops to modulate it.
+	SDL_GPUTexture* overlayTexture = p_textureId ? TextureFor(p_textureId) : nullptr;
 	FragmentUniforms fragmentUniforms = {};
-	fragmentUniforms.m_colorOp = (Sint32) MiniwinTextureOp::Diffuse;
-	fragmentUniforms.m_alphaOp = (Sint32) MiniwinTextureOp::Diffuse;
+	fragmentUniforms.m_colorOp = (Sint32) (overlayTexture ? MiniwinTextureOp::Modulate : MiniwinTextureOp::Diffuse);
+	fragmentUniforms.m_alphaOp = (Sint32) (overlayTexture ? MiniwinTextureOp::Modulate : MiniwinTextureOp::Diffuse);
 	SDL_PushGPUFragmentUniformData(m_cmdbuf, 0, &fragmentUniforms, sizeof(fragmentUniforms));
 
 	// The shader never samples with Diffuse ops, but the slot needs a valid binding.
 	SDL_GPUTextureSamplerBinding samplerBinding = {};
-	samplerBinding.texture = m_dummyTexture;
+	samplerBinding.texture = overlayTexture ? overlayTexture : m_dummyTexture;
 	samplerBinding.sampler = m_samplers[1][0];
 	SDL_BindGPUFragmentSamplers(pass, 0, &samplerBinding, 1);
 

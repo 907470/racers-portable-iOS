@@ -6,6 +6,7 @@
 // sharp at native display resolutions. Without the file nothing changes.
 
 #include <stdint.h>
+#include <vector>
 
 // Brackets the load of one font table. Only fonts loaded inside a scope are replaced, unless
 // RACERS_FONT_SCOPE=all is set (then every table is, race HUD included). Scopes may nest.
@@ -50,3 +51,21 @@ void MiniwinHiResFont_CopyGlyph(
 );
 
 void MiniwinHiResFont_Release(const void* p_owner);
+
+// A printable-ASCII (32..126) glyph atlas baked from the font for the settings panel: RGBA, white with
+// coverage in alpha. Glyph rectangles are in atlas pixels; offsets are relative to the pen on the baseline.
+struct MiniwinBakedGlyph {
+	int m_x0, m_y0, m_x1, m_y1;
+	float m_xoff, m_yoff, m_advance;
+};
+
+struct MiniwinBakedFont {
+	int m_width = 0;
+	int m_height = 0;
+	int m_pixelHeight = 0;
+	std::vector<uint8_t> m_rgba;
+	MiniwinBakedGlyph m_glyphs[95];
+};
+
+// False when no font file is available (the settings panel then stays hidden).
+bool MiniwinHiResFont_BakeAtlas(int p_pixelHeight, MiniwinBakedFont* p_out);

@@ -41,6 +41,7 @@ struct State {
 	bool m_scopeAll = false;
 	bool m_initialized = false;
 	bool m_available = false;
+	bool m_disabled = false; // RACERS_FONT=0: no replacement, but the font still serves the settings panel
 	std::vector<unsigned char> m_ttf;
 	stbtt_fontinfo m_info;
 	int m_scale = 0;
@@ -74,9 +75,7 @@ void Initialize(State& p_state)
 	p_state.m_initialized = true;
 
 	const char* disable = SDL_getenv("RACERS_FONT");
-	if (disable && SDL_strcmp(disable, "0") == 0) {
-		return;
-	}
+	p_state.m_disabled = disable && SDL_strcmp(disable, "0") == 0;
 	const char* scope = SDL_getenv("RACERS_FONT_SCOPE");
 	p_state.m_scopeAll = scope && SDL_strcasecmp(scope, "all") == 0;
 
@@ -258,7 +257,7 @@ bool MiniwinHiResFont_Wanted()
 	State& state = GetState();
 	std::lock_guard<std::mutex> lock(state.m_mutex);
 	Initialize(state);
-	return state.m_available && (state.m_scopeDepth > 0 || state.m_scopeAll);
+	return state.m_available && !state.m_disabled && (state.m_scopeDepth > 0 || state.m_scopeAll);
 }
 
 int MiniwinHiResFont_Scale()
@@ -440,4 +439,54 @@ void MiniwinHiResFont_Release(const void* p_owner)
 	State& state = GetState();
 	std::lock_guard<std::mutex> lock(state.m_mutex);
 	state.m_strips.erase(p_owner);
+}
+
+// [library:2d] Bakes printable ASCII at `p_pixelHeight` into a coverage atlas (white, alpha = coverage) for the
+// settings panel.
+bool MiniwinHiResFont_BakeAtlas(int p_pixelHeight, MiniwinBakedFont* p_out)
+{
+	State& state = GetState();
+	std::lock_guard<std::mutex> lock(state.m_mutex);
+	Initialize(state);
+	if (!state.m_available || !p_out || p_pixelHeight < 8) {
+		return false;
+	}
+	const int size = 1024;
+	std::vector<unsigned char> coverage((size_t) size * size);
+	stbtt_bakedchar baked[95];
+	int result = stbtt_BakeFontBitmap(
+		state.m_ttf.data(),
+		stbtt_GetFontOffsetForIndex(state.m_ttf.data(), 0),
+		(float) p_pixelHeight,
+		coverage.data(),
+		size,
+		size,
+		32,
+		95,
+		baked
+	);
+	if (result <= 0) {
+		return false;
+	}
+	p_out->m_width = size;
+	p_out->m_height = size;
+	p_out->m_pixelHeight = p_pixelHeight;
+	p_out->m_rgba.resize((size_t) size * size * 4);
+	for (size_t i = 0; i < coverage.size(); i++) {
+		p_out->m_rgba[i * 4 + 0] = 255;
+		p_out->m_rgba[i * 4 + 1] = 255;
+		p_out->m_rgba[i * 4 + 2] = 255;
+		p_out->m_rgba[i * 4 + 3] = coverage[i];
+	}
+	for (int i = 0; i < 95; i++) {
+		MiniwinBakedGlyph& glyph = p_out->m_glyphs[i];
+		glyph.m_x0 = baked[i].x0;
+		glyph.m_y0 = baked[i].y0;
+		glyph.m_x1 = baked[i].x1;
+		glyph.m_y1 = baked[i].y1;
+		glyph.m_xoff = baked[i].xoff;
+		glyph.m_yoff = baked[i].yoff;
+		glyph.m_advance = baked[i].xadvance;
+	}
+	return true;
 }

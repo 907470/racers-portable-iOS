@@ -25,6 +25,12 @@ Touch settings (all optional, read once; `miniwin/src/dinput/touch.cpp`):
 
 The overlay look (glass discs, accent rims, eased press, tilt gauge) is `miniwin/src/d3d/backends/overlay.cpp`; it is pure vertex-colour geometry.
 
+Settings panel (Metal/SDL GPU backend only; `miniwin/src/settings/settings.cpp`): in the menus, after the first touch, a gear in the top-right (in the black side bar when there is one) opens a panel; tapping a row cycles its value, which is applied live where possible, exported to the environment and rewritten into `env.txt`. Options marked `*` need an app restart. Text is baked from RacersFont (`MiniwinHiResFont_BakeAtlas`) and drawn through `MiniwinRenderBackend::DrawOverlayTextured`; without the font or on other backends the gear is hidden.
+
+- `RACERS_MSAA=0|2|4` (default 4, restart): multisampled scene target resolved into the scene texture (`miniwin/src/d3d/backends/sdlgpu/renderer.cpp`); falls back to the largest supported count.
+- `RACERS_TEX_FILTER=0|1|2` (default 0, live): 0 original, 1 trilinear mip-mapped filtering for 3D draws, 2 adds 8x anisotropy. 2D art and fonts keep their own filtering. Mip levels are created for textures loaded after the mode is on, so a switch shows fully on the next screen/race load.
+- `RACERS_FONT=0` now only stops the menu font replacement; the font still serves the settings panel.
+
 ## Vita port documentation
 
 `packaging/vita/sce_sys/` holds the LiveArea assets. They reach the device only through a VPK
